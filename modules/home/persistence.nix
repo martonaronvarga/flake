@@ -19,6 +19,14 @@ _: {
       }
       ".local/state/wayland-appearance"
       {
+        directory = ".local/state/oama";
+        mode = "0700";
+      }
+      {
+        directory = ".config/Slack";
+        mode = "0700";
+      }
+      {
         directory = ".local/state/mail-sync";
         mode = "0700";
       }
@@ -37,6 +45,10 @@ _: {
       ".tmux/resurrect"
       {
         directory = ".cargo";
+        mode = "0700";
+      }
+      {
+        directory = ".codex";
         mode = "0700";
       }
       {
@@ -61,6 +73,6 @@ _: {
       }
     ];
 
-    files = [];
+    files = [".config/zsh/history"];
   };
 }

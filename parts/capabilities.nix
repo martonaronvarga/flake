@@ -9,6 +9,7 @@ in {
     privateKeyFile,
     peerName ? "gloam",
     dns ? [],
+    mtu ? null,
     routeGuardTargets ? [],
   }: let
     host = network.${hostName};
@@ -18,7 +19,7 @@ in {
       enable = true;
       interface = network.wireguard.interface;
       addresses = [host.wireguard.cidr];
-      inherit privateKeyFile dns;
+      inherit privateKeyFile dns mtu;
       peers = [
         {
           publicKey = peer.wireguard.publicKey;

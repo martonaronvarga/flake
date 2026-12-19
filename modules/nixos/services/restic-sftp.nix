@@ -112,6 +112,7 @@
 
   cfg = config.local.backups.resticSftp;
   enabledJobs = lib.filterAttrs (_: job: job.enable) cfg.jobs;
+  repositoryLock = job: "/run/restic-sftp-locks/${builtins.hashString "sha256" "${job.target.host}:${job.target.repositoryPath}"}.lock";
 in {
   options.local.backups = {
     resticSftp.jobs = lib.mkOption {
@@ -123,6 +124,10 @@ in {
 
   config = lib.mkIf (enabledJobs != {}) {
     environment.systemPackages = [pkgs.restic];
+
+    systemd.tmpfiles.rules =
+      ["d /run/restic-sftp-locks 0755 root root -"]
+      ++ lib.unique (lib.mapAttrsToList (_: job: "f ${repositoryLock job} 0600 ${job.user} - -") enabledJobs);
 
     environment.etc = lib.mapAttrs' (_: job:
       lib.nameValuePair "ssh/known_hosts.d/${job.target.knownHostsName}" {
@@ -137,7 +142,10 @@ in {
         sftpCommand = "ssh ${job.target.user}@${job.target.host} -i ${job.identityFile} -o BatchMode=yes -o ConnectTimeout=15 -o ServerAliveInterval=15 -o ServerAliveCountMax=3 -o ControlMaster=no -o ControlPath=none -o ControlPersist=no -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=/etc/ssh/known_hosts.d/${job.target.knownHostsName} -s sftp";
         sftpOption = "sftp.command=${sftpCommand}";
       in {
-        inherit (job) user paths exclude pruneOpts passwordFile timerConfig checkOpts extraBackupArgs;
+        inherit (job) user paths exclude passwordFile timerConfig;
+        extraBackupArgs = job.extraBackupArgs ++ ["--retry-lock=1h"];
+        pruneOpts = job.pruneOpts ++ lib.optional (job.pruneOpts != []) "--retry-lock=1h";
+        checkOpts = job.checkOpts ++ lib.optional (job.checkOpts != []) "--retry-lock=1h";
         initialize = true;
         repository = "sftp:${job.target.user}@${job.target.host}:${job.target.repositoryPath}";
         extraOptions = [
@@ -199,21 +207,39 @@ in {
       };
     in
       {
+        "restic-backups-${name}-repository-lock" = {
+          description = "Serialize Restic jobs accessing ${job.target.host}:${job.target.repositoryPath}";
+          unitConfig.StopWhenUnneeded = true;
+          serviceConfig = {
+            Type = "notify";
+            NotifyAccess = "all";
+            User = job.user;
+            TimeoutStartSec = "2h";
+            ExecStart = pkgs.writeShellScript "restic-${name}-repository-lock" ''
+              exec 9>${lib.escapeShellArg (repositoryLock job)}
+              ${pkgs.util-linux}/bin/flock --exclusive 9
+              ${pkgs.systemd}/bin/systemd-notify --ready
+              exec ${pkgs.coreutils}/bin/sleep infinity
+            '';
+          };
+        };
         "restic-backups-${name}" =
           {
+            after = ["restic-backups-${name}-repository-lock.service"];
+            requires = ["restic-backups-${name}-repository-lock.service"];
             startLimitIntervalSec = 7200;
             startLimitBurst = 4;
-            environment.RESTIC_RETRY_LOCK = "1h";
             serviceConfig =
               {
                 Restart = "on-failure";
                 RestartSec = "15m";
+                KillMode = "control-group";
               }
               // job.serviceConfig;
           }
           // lib.optionalAttrs job.inhibitSleep {
-            after = ["restic-backups-${name}-sleep-inhibitor.service"];
-            requires = ["restic-backups-${name}-sleep-inhibitor.service"];
+            after = ["restic-backups-${name}-repository-lock.service" "restic-backups-${name}-sleep-inhibitor.service"];
+            requires = ["restic-backups-${name}-repository-lock.service" "restic-backups-${name}-sleep-inhibitor.service"];
           };
       }
       // lib.optionalAttrs job.inhibitSleep {

@@ -1,0 +1,96 @@
+--- a/src/auth/Fingerprint.cpp
++++ b/src/auth/Fingerprint.cpp
+@@ -80,4 +80,10 @@
+     }
+
++    m_manager = sdbus::createProxy(*g_dbus->m_connection, FPRINT, sdbus::ObjectPath{"/net/reactivated/Fprint/Manager"});
++    m_manager->uponSignal("DeviceReady").onInterface(MANAGER).call([this]() {
++        if (isSignalFromService(FPRINT) && !m_sDBUSState.verifying)
++            startVerify();
++    });
++
+     g_dbus->m_freedesktopLogin1->getPropertyAsync("PreparingForSleep")
+         .onInterface(LOGIN_MANAGER)
+@@ -178,4 +184,8 @@
+     bool authenticated = false;
+     bool retry         = false;
++    if (matchResult == MATCH_DISCONNECTED) {
++        deviceUnavailable();
++        return;
++    }
+     if (m_sDBUSState.sleeping) {
+         stopVerify();
+@@ -221,8 +231,5 @@
+             m_sPrompt = "Remove your finger and try again";
+             break;
+-        case MATCH_DISCONNECTED:
+-            m_sFailureReason   = "Fingerprint device disconnected";
+-            m_sDBUSState.abort = true;
+-            break;
++        case MATCH_DISCONNECTED: break; // Handled before the sleep check.
+     }
+
+@@ -237,4 +244,7 @@
+
+ void CFingerprint::claimDevice() {
++    if (!m_sDBUSState.device || g_pHyprlock->isFadingOutOrTerminating())
++        return;
++
+     const auto currentUser = ""; // Empty string means use the caller's id.
+     m_sDBUSState.device->callMethodAsync("Claim").onInterface(DEVICE).withArguments(currentUser).uponReplyInvoke([this](std::optional<sdbus::Error> e) {
+@@ -245,5 +255,10 @@
+             if (e->getName() == "net.reactivated.Fprint.Error.AlreadyInUse" && m_sDBUSState.claimRetries++ < 10 && !g_pHyprlock->isFadingOutOrTerminating())
+                 g_pHyprlock->addTimer(std::chrono::milliseconds(500), [](ASP<CTimer> self, void* data) { sc<CFingerprint*>(data)->claimDevice(); }, this);
++            else {
++                m_sDBUSState.device.reset();
++                deviceUnavailable();
++            }
+         } else {
++            m_sDBUSState.claimRetries = 0;
+             Log::logger->log(Log::INFO, "fprint: claimed device");
+             startVerify();
+@@ -252,9 +267,23 @@
+ }
+
++void CFingerprint::deviceUnavailable() {
++    m_sDBUSState.verifying = false;
++    releaseDevice();
++    m_sPrompt = "Fingerprint unavailable. Use your password.";
++    g_pHyprlock->enqueueForceUpdateTimers();
++}
++
+ void CFingerprint::startVerify(bool isRetry) {
++    if (m_sDBUSState.sleeping || m_sDBUSState.done || g_pHyprlock->isFadingOutOrTerminating()) {
++        m_sDBUSState.verifying = false;
++        return;
++    }
++
+     m_sDBUSState.verifying = true;
+     if (!m_sDBUSState.device) {
+-        if (!createDeviceProxy())
++        if (!createDeviceProxy()) {
++            deviceUnavailable();
+             return;
++        }
+
+         claimDevice();
+@@ -265,7 +294,7 @@
+         if (e) {
+             Log::logger->log(Log::WARN, "fprint: could not start verifying, {}", e->what());
+-            if (isRetry)
+-                m_sFailureReason = "Fingerprint auth disabled (failed to restart)";
+-
++            deviceUnavailable();
++        } else if (m_sDBUSState.sleeping) {
++            stopVerify();
+         } else {
+             Log::logger->log(Log::INFO, "fprint: started verifying");
+--- a/src/auth/Fingerprint.hpp
++++ b/src/auth/Fingerprint.hpp
+@@ -45,4 +45,6 @@
+     bool        createDeviceProxy();
+     void        claimDevice();
++    void        deviceUnavailable();
++    std::unique_ptr<sdbus::IProxy> m_manager;
+     void        startVerify(bool isRetry = false);
+     bool        stopVerify();

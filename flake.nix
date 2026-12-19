@@ -69,7 +69,7 @@
     };
 
     hyprlock = {
-      url = "github:hyprwm/hyprlock";
+      url = "github:hyprwm/hyprlock/v0.9.8";
       inputs = {
         hyprlang.follows = "hyprland/hyprlang";
         hyprutils.follows = "hyprland/hyprutils";
@@ -165,6 +165,10 @@
         packages.tx-02 = pkgs.callPackage ./packages/tx-02.nix {};
 
         checks = nixpkgsLib.optionalAttrs (system == "x86_64-linux") {
+          shade-cache = import ./tests/shade-cache.nix {
+            inherit pkgs;
+            inherit (inputs) self;
+          };
           configuration = import ./tests/configuration.nix {
             inherit (inputs) self;
             lib = nixpkgsLib;
@@ -178,6 +182,14 @@
             inherit pkgs;
             inherit (inputs) self;
           });
+          monitoring = import ./tests/monitoring.nix {
+            inherit pkgs;
+            inherit (inputs) self;
+          };
+          matrix-backup = import ./tests/matrix-backup.nix {
+            inherit pkgs;
+            inherit (inputs) self;
+          };
           alejandra = mkCheck "alejandra-check" pkgs.alejandra "alejandra --check";
           statix = mkCheck "statix-check" pkgs.statix "statix check";
           deadnix = mkCheck "deadnix-check" pkgs.deadnix "deadnix --fail";

@@ -6,6 +6,8 @@
   ...
 }: let
   inherit (inventory) domain matrixLab network radicle rfcs;
+  wgInterface = network.wireguard.interface;
+  shadeDuskPorts = [22] ++ (with network.dusk.ports; [website rfcs vaultwarden forgejo forgejoSsh grafana matrix matrixLab radicleNode radicleHttpd radicleExplorer]);
   shadeSshKey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIN3xygPFeJRmLkyiV0P/vak54Wh7ggq9B6HanmUa137A usu@shade";
 in {
   imports = [
@@ -27,11 +29,21 @@ in {
 
   networking = {
     useDHCP = true;
+    nftables.enable = true;
     firewall = {
       enable = true;
       allowedTCPPorts = [80 443 network.dusk.ports.radicleNode];
       allowedUDPPorts = [network.gloam.wireguard.port];
-      interfaces.${network.wireguard.interface}.allowedTCPPorts = [22];
+      interfaces.${wgInterface}.allowedTCPPorts = [22];
+      filterForward = true;
+      extraInputRules = ''
+        iifname "${wgInterface}" ip saddr ${network.dusk.wireguard.address} tcp dport 9100 accept
+      '';
+      extraForwardRules = ''
+        iifname "${wgInterface}" oifname "${wgInterface}" ip saddr ${network.shade.wireguard.address} ip daddr ${network.dusk.wireguard.address} tcp dport { ${lib.concatMapStringsSep ", " toString shadeDuskPorts} } accept
+        iifname "${wgInterface}" oifname "${wgInterface}" ip saddr ${network.dusk.wireguard.address} ip daddr ${network.shade.wireguard.address} tcp dport { ${toString network.shade.ports.nodeExporter}, ${toString network.shade.ports.radicleNode} } accept
+        iifname "${wgInterface}" oifname "${wgInterface}" ip saddr ${network.wireguard.subnet} ip daddr ${network.wireguard.subnet} ip protocol icmp accept
+      '';
     };
 
     wg-quick.interfaces.${network.wireguard.interface} = {
@@ -61,6 +73,9 @@ in {
   ];
 
   services.nginx = {
+    appendHttpConfig =
+      builtins.readFile ../../infra/ubuntu/gloam/forgejo/traffic-http.conf
+      + builtins.readFile ../../infra/ubuntu/gloam/forgejo/cloudflare-realip.conf;
     enable = true;
     recommendedGzipSettings = true;
     recommendedOptimisation = true;
@@ -167,13 +182,19 @@ in {
         "vault.${domain}" = {
           enableACME = true;
           forceSSL = true;
-          locations."/".proxyPass = "http://${network.dusk.wireguard.address}:${toString network.dusk.ports.vaultwarden}";
-          locations."/".proxyWebsockets = true;
+          locations = {
+            "^~ /admin".return = "404";
+            "/" = {
+              proxyPass = "http://${network.dusk.wireguard.address}:${toString network.dusk.ports.vaultwarden}";
+              proxyWebsockets = true;
+            };
+          };
         };
 
         "git.${domain}" = {
           enableACME = true;
           forceSSL = true;
+          extraConfig = builtins.readFile ../../infra/ubuntu/gloam/forgejo/traffic-server.conf;
           locations."/" = {
             proxyPass = "http://${network.dusk.wireguard.address}:${toString network.dusk.ports.forgejo}";
             proxyWebsockets = true;

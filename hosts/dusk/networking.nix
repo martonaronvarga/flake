@@ -24,7 +24,11 @@
 
     firewall = {
       enable = true;
-      allowedTCPPorts = [22];
+      allowedTCPPorts = [];
+      interfaces.wg0.allowedTCPPorts = [22];
+      extraInputRules = ''
+        iifname "enp0s31f6" ip saddr 192.168.0.0/24 tcp dport 22 accept
+      '';
       allowedUDPPorts = []; # do not expose
       # WireGuard peers use the explicit per-interface port allowlists.
     };
@@ -33,6 +37,7 @@
   services = {
     openssh = {
       enable = true;
+      openFirewall = lib.mkForce false;
       settings = {
         PasswordAuthentication = false;
       };

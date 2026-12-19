@@ -172,6 +172,9 @@
       }
     ];
   };
+  missingBlackboxTargets = lib.concatMapStringsSep " or " (scrape: ''absent(up{job="${scrape.job_name}"})'') (
+    lib.filter (scrape: lib.hasPrefix "blackbox-" scrape.job_name) config.services.prometheus.scrapeConfigs
+  );
   dashboards = import ./grafana-dashboards.nix {inherit lib pkgs;};
 in {
   services = {
@@ -464,6 +467,38 @@ in {
                   annotations:
                     summary: "a restic backup unit failed on {{ $labels.instance }}"
 
+                ${lib.optionalString config.local.backups.removable.enable ''            - alert: DuskExternalBackupStale
+                              expr: (time() - dusk_external_backup_last_success_seconds > 14 * 24 * 60 * 60) or absent(dusk_external_backup_last_success_seconds)
+                              for: 15m
+                              labels:
+                                severity: warning
+                              annotations:
+                                summary: "dusk has no verified removable backup within fourteen days"
+          ''}
+
+                - alert: GloamScoutFailed
+                  expr: gloam_a1_scout_status{instance="gloam"} == 2
+                  for: 2m
+                  labels:
+                    severity: warning
+                  annotations:
+                    summary: "Gloam A1 scout stopped on a terminal error; inspect its journal"
+
+                - alert: GloamScoutAcquired
+                  expr: gloam_a1_scout_status{instance="gloam"} == 1
+                  labels:
+                    severity: warning
+                  annotations:
+                    summary: "Gloam acquired an A1 candidate; manual verification and promotion required"
+
+                - alert: GloamScoutTelemetryMissing
+                  expr: absent(gloam_a1_scout_status{instance="gloam"}) or (gloam_a1_scout_status{instance="gloam"} == 0 and on(instance) (time() - gloam_a1_scout_updated_seconds{instance="gloam"} > 3600))
+                  for: 5m
+                  labels:
+                    severity: warning
+                  annotations:
+                    summary: "Gloam A1 scout telemetry is missing or retries have stalled"
+
                 - alert: DuskPersistLowSpace
                   expr: node_filesystem_avail_bytes{job="dusk", mountpoint="/persist", fstype!~"tmpfs|overlay"} / node_filesystem_size_bytes{job="dusk", mountpoint="/persist", fstype!~"tmpfs|overlay"} < 0.20
                   for: 15m
@@ -519,6 +554,30 @@ in {
                     severity: warning
                   annotations:
                     summary: "public or origin probe failed for {{ $labels.instance }}"
+
+                - alert: BlackboxScrapeFailed
+                  expr: up{job=~"blackbox-.*"} == 0
+                  for: 5m
+                  labels:
+                    severity: warning
+                  annotations:
+                    summary: "Prometheus cannot scrape probe {{ $labels.job }} for {{ $labels.instance }}"
+
+                - alert: BlackboxProbeMetricMissing
+                  expr: up{job=~"blackbox-.*"} == 1 unless on(job, instance) probe_success
+                  for: 5m
+                  labels:
+                    severity: warning
+                  annotations:
+                    summary: "an expected Blackbox probe metric is missing"
+
+                - alert: BlackboxTargetMissing
+                  expr: ${missingBlackboxTargets}
+                  for: 5m
+                  labels:
+                    severity: warning
+                  annotations:
+                    summary: "the configured Blackbox target {{ $labels.job }} disappeared"
 
                 - alert: DuskGatewayDown
                   expr: probe_success{job="blackbox-gateway"} == 0

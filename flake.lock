@@ -414,11 +414,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1786464367,
-        "narHash": "sha256-k58p4wbzIXWyRWrW84pP8tD+iaZSSYiiM+fr0Auk4oU=",
+        "lastModified": 1796328349,
+        "narHash": "sha256-42UecPu50tSaYzUnNy38ENJzkbujAK3GTbSHvY1hfP8=",
         "owner": "hyprwm",
         "repo": "hyprgraphics",
-        "rev": "7c895c44e3ca6d28ed68ddd80ec02b02b925e7fc",
+        "rev": "0865e9a88f1c257e1e8db22f65e9d6e22be9ccbf",
         "type": "github"
       },
       "original": {
@@ -723,15 +723,16 @@
         ]
       },
       "locked": {
-        "lastModified": 1786465352,
-        "narHash": "sha256-N0+NnYkgNmAEoSua6pgDJ5wrmrBYRCNh6cwgAQA/7ys=",
+        "lastModified": 1796825313,
+        "narHash": "sha256-WThhHVl6eX0SmxjV92xJUT1MiBNipxImnSfWAyiVKy4=",
         "owner": "hyprwm",
         "repo": "hyprlock",
-        "rev": "0332e40b8e56404f11cd79f859f208a4b9de8714",
+        "rev": "67fcb792c0ba89ded31d3b0685e4a5723cb7046f",
         "type": "github"
       },
       "original": {
         "owner": "hyprwm",
+        "ref": "v0.9.8",
         "repo": "hyprlock",
         "type": "github"
       }
@@ -954,11 +955,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1786464033,
-        "narHash": "sha256-QM8Qe4/L8lpdVN4bgwahmi+jyyc4fisseDMe4afcDxA=",
+        "lastModified": 1796304620,
+        "narHash": "sha256-7WVxknDay9mBai2juI9CNTy4php2H7AICiX/2/ISiOg=",
         "owner": "hyprwm",
         "repo": "hyprwayland-scanner",
-        "rev": "62e62c1ca23da17612c6890d4ad2064f575643db",
+        "rev": "8878ccd08042c994c55bf9dcf07ad1bf89c44530",
         "type": "github"
       },
       "original": {
@@ -1343,11 +1344,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1785016038,
-        "narHash": "sha256-lS9Z+PP+FMlduUzqj1a0K7wK4luCoZgJxRK49IsrNEM=",
+        "lastModified": 1797286449,
+        "narHash": "sha256-BFS1CFjbXfxoowFN1enDOPxI+tOBNl/A9JHl0xGeLWM=",
         "ref": "main",
-        "rev": "110233c442c691890482abd075232de3b773dc79",
-        "revCount": 5,
+        "rev": "83e5b7e53ef003b86af7ee3bf09f302dc8bbc765",
+        "revCount": 6,
         "type": "git",
         "url": "https://git.martonaronvarga.dev/usu/rfcs.git"
       },
@@ -1583,11 +1584,11 @@
         "nixpkgs": "nixpkgs_4"
       },
       "locked": {
-        "lastModified": 1788817742,
-        "narHash": "sha256-7/BswuWk3Pf17LMYMRnh1CTlWR/CCVvRIsFPt+9N7MI=",
+        "lastModified": 1797295596,
+        "narHash": "sha256-vdj64gBrP5QGQee+yJuBUo0w/zzzr7sg61eMogJAZOQ=",
         "ref": "main",
-        "rev": "b5f408ba7a660d3e77f22d3a5419e6517cfce0f2",
-        "revCount": 20,
+        "rev": "16b594903f3f11f6e959fa9f3a7709b23559461d",
+        "revCount": 47,
         "type": "git",
         "url": "https://git.martonaronvarga.dev/usu/martonaronvarga.dev.git"
       },

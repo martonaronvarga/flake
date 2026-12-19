@@ -1,7 +1,6 @@
 {
   pkgs,
   lib,
-  config,
   inputs,
   ...
 }: let
@@ -17,12 +16,6 @@
     # only suspend if nothing is playing
     if [ $? == 1 ]; then
       ${pkgs.systemd}/bin/systemctl suspend
-    fi
-  '';
-
-  lockScript = pkgs.writeShellScript "lock-screen" ''
-    if ! ${pkgs.procps}/bin/pidof hyprlock >/dev/null; then
-      exec ${lib.getExe config.programs.hyprlock.package}
     fi
   '';
 
@@ -60,10 +53,8 @@ in {
 
     settings = {
       general = {
-        # login1 can emit another lock event while Hyprlock already owns the
-        # session during suspend. A second instance would contend for the
-        # single fprintd device and can leave an unreleasable stale claim.
-        lock_cmd = lockScript.outPath;
+        inhibit_sleep = 2;
+        lock_cmd = "${pkgs.systemd}/bin/systemctl --user start --no-block hyprlock-session.service";
         before_sleep_cmd = "${pkgs.systemd}/bin/loginctl lock-session";
       };
 

@@ -25,6 +25,11 @@
   networking.hostName = "dusk";
 
   local = {
+    backups.removable = {
+      passwordFile = config.age.secrets.restic-external-password.path;
+      shadePasswordFile = config.age.secrets.restic-shade-password.path;
+    };
+
     bootSecurity = {
       enableSecureBoot = true;
       enableTpmUnlock = true;
@@ -187,7 +192,7 @@
         group = "nix-builder";
         shell = pkgs.bashInteractive;
         openssh.authorizedKeys.keys = [
-          "restrict ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIC6It5C9Uef0VCYGXMfNWmhh2UN4WmorGWIYGO8tKjdv shade-to-dusk-nix-builder"
+          ''restrict,from="${inventory.network.shade.wireguard.address}",command="${config.nix.package}/bin/nix-daemon --stdio" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIC6It5C9Uef0VCYGXMfNWmhh2UN4WmorGWIYGO8tKjdv shade-to-dusk-nix-builder''
         ];
       };
     };
@@ -199,9 +204,12 @@
   # The ThinkPad's TPM times out on systemd 261's optional login NvPCR
   # extension and remains unusable until a cold boot. LUKS unlock uses PCR 7
   # in the initrd and does not depend on this login audit measurement.
-  systemd.suppressedSystemUnits = ["systemd-pcrlogin@.service"];
+  systemd.services."systemd-pcrlogin@" = {
+    overrideStrategy = "asDropin";
+    serviceConfig.ExecCondition = "${pkgs.coreutils}/bin/false";
+  };
 
-  services.openssh.settings.AllowUsers = lib.mkForce ["usu" "nix-builder"];
+  services.openssh.settings.AllowUsers = lib.mkForce (["usu" "nix-builder"] ++ lib.optional inventory.backups.dedicatedShadeSftp "shade-backup");
 
   programs.starship = {
     enable = true;
@@ -234,7 +242,7 @@
 
   networking.firewall = {
     enable = true;
-    allowedTCPPorts = [22];
+    allowedTCPPorts = [];
     allowedUDPPorts = [5353];
   };
 

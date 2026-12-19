@@ -1,0 +1,46 @@
+--- a/openfprintd/device.py
++++ b/openfprintd/device.py
+@@ -96,6 +96,8 @@
+
+     def unset_target(self):
+         self.target = None
++        if self.busy:
++            self.VerifyStatus('verify-disconnected', True)
+
+     def Resume(self):
+         self.suspended = False
+@@ -212,9 +214,9 @@
+             self.owner_watcher.cancel()
+             self.owner_watcher = None
+
+-        if self.busy:
++        was_busy, self.busy = self.busy, False
++        if was_busy and self.target is not None:
+             self.target.Cancel(signature='')
+-            self.busy = False
+
+     # ------------------ Verify --------------------------
+
+@@ -229,8 +231,11 @@
+         if self.owner_watcher is None or self.claim_sender != sender:
+             raise ClaimDevice()
+
++        if self.target is None:
++            raise dbus.exceptions.DBusException(
++                'Fingerprint backend unavailable', name='net.reactivated.Fprint.Error.NoSuchDevice')
++        self.target.VerifyStart(self.claimed_by, finger_name, signature='ss')
+         self.busy = True
+-        return self.target.VerifyStart(self.claimed_by, finger_name, signature='ss')
+
+
+     @dbus.service.method(dbus_interface=INTERFACE_NAME,
+@@ -245,7 +250,8 @@
+             raise ClaimDevice()
+
+         self.busy = False
+-        self.target.Cancel(signature='')
++        if self.target is not None:
++            self.target.Cancel(signature='')
+
+     @dbus.service.signal(dbus_interface=INTERFACE_NAME, signature='s')
+     def VerifyFingerSelected(self, finger):

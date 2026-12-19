@@ -8,6 +8,7 @@
   inherit (inventory) domain mail network;
   forgejoDomain = "git.${domain}";
   forgejoState = config.services.forgejo.stateDir;
+  customDir = config.services.forgejo.customDir;
   forgejoCustom = pkgs.runCommand "forgejo-custom" {nativeBuildInputs = [pkgs.coreutils pkgs.imagemagick];} ''
     mkdir -p "$out/public/assets/img" "$out/public/assets/css" "$out/templates"
 
@@ -27,20 +28,44 @@
     cp ${../../../assets/forgejo/theme-marton.css} "$out/public/assets/css/theme-marton.css"
     cp ${../../../assets/forgejo/home.tmpl} "$out/templates/home.tmpl"
   '';
-  installForgejoCustom = pkgs.writeShellScript "install-forgejo-custom" ''
-    set -eu
-
-    install -d -o forgejo -g forgejo -m 0755 \
-      ${forgejoState}/custom/public/assets/img \
-      ${forgejoState}/custom/public/assets/css \
-      ${forgejoState}/custom/templates
-
-    cp -f ${forgejoCustom}/public/assets/img/* ${forgejoState}/custom/public/assets/img/
-    cp -f ${forgejoCustom}/public/assets/css/* ${forgejoState}/custom/public/assets/css/
-    cp -f ${forgejoCustom}/templates/* ${forgejoState}/custom/templates/
-
-    chown -R forgejo:forgejo ${forgejoState}/custom/public ${forgejoState}/custom/templates
-  '';
+  installForgejoCustom = pkgs.writeShellApplication {
+    name = "install-forgejo-custom";
+    runtimeInputs = [pkgs.coreutils];
+    text = ''
+      custom=${lib.escapeShellArg customDir}
+      install -d -m 0750 ${lib.escapeShellArg "${forgejoState}/data/tmp/package-upload"}
+      for directory in public/assets/img public/assets/css templates; do
+        install -d -m 0755 "$custom/$directory"
+        install -m 0644 ${forgejoCustom}/"$directory"/* "$custom/$directory/"
+      done
+    '';
+  };
+  dumpForgejo = pkgs.writeShellApplication {
+    name = "dump-forgejo";
+    runtimeInputs = [config.services.forgejo.package config.services.postgresql.package pkgs.coreutils pkgs.gnutar pkgs.zstd];
+    text = ''
+      umask 077
+      staging="$(mktemp -d .forgejo-dump.XXXXXXXX)"
+      name="forgejo-dump-$(date --utc +%Y%m%dT%H%M%S%NZ).tar"
+      cleanup() {
+        for file in "$staging/$name" "$staging/$name.zst" "$staging/postgresql.dump"; do
+          if [ -f "$file" ]; then unlink "$file"; fi
+        done
+        rmdir "$staging"
+      }
+      trap cleanup EXIT
+      forgejo dump --type tar --file "$staging/$name"
+      # Use the native database dump for recovery. Forgejo's SQL export is
+      # retained in its archive alongside the application files and repos.
+      pg_dump --format=custom --compress=0 --file "$staging/postgresql.dump" \
+        --dbname ${lib.escapeShellArg config.services.forgejo.database.name}
+      pg_restore --list "$staging/postgresql.dump" >/dev/null
+      tar --append --file "$staging/$name" -C "$staging" postgresql.dump
+      zstd --quiet --rm -- "$staging/$name"
+      tar --zstd -tf "$staging/$name.zst" >/dev/null
+      mv -T -- "$staging/$name.zst" "$name.zst"
+    '';
+  };
   publishForgejoProfile = pkgs.writeShellScript "publish-forgejo-profile" ''
     set -eu
 
@@ -66,7 +91,7 @@ in {
       backupDir = "/persist/backups/forgejo";
       interval = "04:15";
       type = "tar.zst";
-      age = "4w";
+      age = "7d";
     };
     secrets = {
       mailer.PASSWD = config.age.secrets.forgejo-mailer-password.path;
@@ -106,6 +131,10 @@ in {
         ENABLE_PUSH_CREATE_ORG = false;
         ENABLE_PUSH_CREATE_USER = true;
       };
+      "cron.archive_cleanup" = {
+        OLDER_THAN = "1h";
+        SCHEDULE = "@every 30m";
+      };
       server = {
         DISABLE_SSH = false;
         DOMAIN = forgejoDomain;
@@ -132,6 +161,11 @@ in {
         SHOW_REGISTRATION_BUTTON = false;
       };
       session.COOKIE_SECURE = true;
+      security = {
+        # Gloam validates Cloudflare's client header and is our only HTTP proxy.
+        REVERSE_PROXY_TRUSTED_PROXIES = "${network.gloam.wireguard.address}/32";
+        REVERSE_PROXY_LIMIT = 1;
+      };
       ui = {
         DEFAULT_SHOW_FULL_NAME = true;
         DEFAULT_THEME = "marton";
@@ -150,13 +184,14 @@ in {
     forgejo = {
       after = ["wg-quick-${network.wireguard.interface}.service"];
       requires = ["wg-quick-${network.wireguard.interface}.service"];
-      serviceConfig.ExecStartPre = lib.mkMerge [
-        (lib.mkBefore [
-          "+${pkgs.coreutils}/bin/chown -R forgejo:forgejo ${forgejoState}"
-          "+${pkgs.coreutils}/bin/install -d -o forgejo -g forgejo -m 0750 ${forgejoState}/data/tmp/package-upload"
-          "+${installForgejoCustom}"
-        ])
-      ];
+      serviceConfig.ExecStartPre = lib.mkBefore ["${lib.getExe installForgejoCustom}"];
+    };
+
+    forgejo-dump.serviceConfig = {
+      ExecStart = lib.mkForce (lib.getExe dumpForgejo);
+      Nice = 10;
+      IOSchedulingClass = "idle";
+      TimeoutStartSec = "30m";
     };
 
     forgejo-profile-policy = {
@@ -177,8 +212,7 @@ in {
     forgejo-secrets = {
       after = ["var-lib-forgejo.mount" "systemd-tmpfiles-resetup.service"];
       serviceConfig = {
-        ExecStartPre = "+${pkgs.coreutils}/bin/install -d -o forgejo -g forgejo -m 0750 ${forgejoState}/custom/conf";
-        ReadWritePaths = lib.mkForce [forgejoState];
+        ExecStartPre = "${pkgs.coreutils}/bin/install -d -m 0750 ${customDir}/conf";
       };
       wants = ["systemd-tmpfiles-resetup.service"];
     };

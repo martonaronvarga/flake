@@ -224,3 +224,67 @@ snapshot is missing, boot rescue media, unlock `cryptroot`, mount the Btrfs top
 level, and inspect the existing root and backups before recreating the blank
 snapshot. Do not reformat the disk. Shade's explicit home rollback policy remains
 enabled; user data must remain declared under `/persist`.
+
+### Shade cache and research outputs
+
+**New project? Use the normal build command.** No per-project configuration is
+needed for the shared caches below. [Shade's cache module](hosts/shade/cache.nix)
+sets the defaults for `usu`. Cargo reads `~/.cargo/config.toml` directly.
+The other settings come from Home Manager at login. After switching Shade,
+log out and back in once. Restart long-lived shells, tmux servers and IDEs
+when convenient so their children inherit the new environment.
+
+#### Check a project
+
+Run the relevant check from the same directory and shell as the build, after
+entering `nix develop` or loading direnv. Expect paths under `/persist/cache/usu/`.
+
+| Tool | Check | What moves |
+| --- | --- | --- |
+| Cargo | `cargo metadata --offline --no-deps --format-version 1 \| jq '{build_directory,target_directory}'` | Intermediate files per workspace. The final target directory normally stays local. |
+| Cargo registry | `readlink -f "${CARGO_HOME:-$HOME/.cargo}/registry"` | Downloaded packages, index and extracted sources |
+| Zig | `zig env` | Global cache only. Check `global_cache_dir`. |
+| npm | `npm config get cache` | Download cache |
+| pip and uv | `python -m pip cache dir` and `uv cache dir` | Package caches |
+| Go | `go env GOCACHE GOMODCACHE` | Build and module caches |
+| ccache | `ccache --show-config \| grep cache_dir` | Compiler cache when the build already invokes ccache |
+| Hugging Face | `printenv HF_HUB_CACHE HF_XET_CACHE HF_DATASETS_CACHE` | Hub, Xet and dataset caches. `HF_HOME` stays in persistent user data. |
+| XDG applications | `printenv XDG_CACHE_HOME` | Applications that honor XDG. Check Firefox's actual disk path in `about:cache`. |
+| Alea feature benchmarks | `printenv ALKAT_BUILD_CACHE` | Per-cell builds. Samples and logs default to `results/criterion_features/`. |
+
+If a path differs, compare with `systemctl --user show-environment | grep '^XDG_CACHE_HOME='`.
+A stale shell, a different `CARGO_HOME`, an older toolchain, project configuration,
+command-line flags or a shell hook can override or bypass the defaults. Sandboxed
+Nix builds, CI and remote hosts have their own environments.
+
+**Project-local output still counts toward snapshots.** Examples include
+`node_modules/`, `.venv/`, `.zig-cache/`, `zig-out/`, CMake build trees and
+Cargo's final binaries. A Restic exclusion does not affect Btrfs snapshots.
+For large generated trees, use the tool's out-of-tree build option with a unique
+directory per project under the cache. Never put irreplaceable results there.
+
+#### Snapshot and cleanup policy
+
+`/persist/cache` is a nested Btrfs subvolume on the encrypted disk. Snapshots
+of `/persist` omit its contents. Restic has separate exclusions for the cache,
+Cargo registry and ordinary Cargo debug and release directories. Keep research
+results under the project's `results/` or its designated private data directory.
+Existing evidence elsewhere under `target/` is eligible for backup.
+
+Cargo puts intermediates in a workspace-specific directory under
+`/persist/cache/usu/cargo/build`. Final binaries still land in the project's
+target directory. Use `cargo metadata --offline --no-deps --format-version 1`
+to inspect both paths. Isolated automation should set both `CARGO_TARGET_DIR`
+and `CARGO_BUILD_BUILD_DIR` and disable incremental builds.
+
+Run `shade-cache-clean` to preview eviction. The AC-only weekly timer runs it
+with `--apply`. It considers allowlisted cache entries older than a day, trims
+over-budget groups oldest first and expires Cargo builds after 30 days.
+Below 80 GiB free it tries to recover to 120 GiB. Busy entries can prevent
+reaching the goal. The preview cannot predict actual freed blocks.
+Inspect runs with `journalctl -u shade-cache-clean.service`.
+
+On restore, setup recreates a missing subvolume or empty stub. If a normal
+directory contains files, inspect and relocate them before restarting
+`shade-cache-setup.service`. Home Manager refuses to overwrite an existing
+Cargo registry directory. Verify and migrate it while Cargo is idle.

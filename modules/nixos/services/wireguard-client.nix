@@ -31,6 +31,12 @@ in {
       description = "Optional DNS servers installed on the wg-quick interface.";
     };
 
+    mtu = lib.mkOption {
+      type = lib.types.nullOr lib.types.ints.positive;
+      default = null;
+      description = "Maximum IP packet size on the tunnel. Null lets wg-quick select it.";
+    };
+
     peers = lib.mkOption {
       type = lib.types.nonEmptyListOf (lib.types.submodule {
         options = {
@@ -84,7 +90,7 @@ in {
     networking.wg-quick.interfaces.${cfg.interface} = {
       address = cfg.addresses;
       inherit (cfg) privateKeyFile;
-      inherit (cfg) dns;
+      inherit (cfg) dns mtu;
       peers = map (peer:
         {
           inherit (peer) publicKey endpoint allowedIPs;
@@ -95,7 +101,38 @@ in {
       cfg.peers;
     };
 
-    environment.systemPackages = with pkgs; [wireguard-tools];
+    environment.systemPackages =
+      [pkgs.wireguard-tools]
+      ++ lib.optional (cfg.routeGuard.targets != []) (pkgs.writeShellApplication {
+        name = "wireguard-diagnose";
+        runtimeInputs = with pkgs; [iproute2 wireguard-tools coreutils gawk];
+        text = ''
+          iface=${lib.escapeShellArg cfg.interface}
+          ip link show dev "$iface"
+          endpoints="$(wg show "$iface" endpoints)"
+          while read -r _ endpoint; do
+            case "$endpoint" in
+              "" | "(none)") continue ;;
+            esac
+            host="''${endpoint%:*}"
+            host="''${host#[}"
+            host="''${host%]}"
+            printf '\nOuter route to %s\n' "$endpoint"
+            ip route get "$host" || true
+          done <<< "$endpoints"
+
+          targets=(${lib.escapeShellArgs cfg.routeGuard.targets})
+          for target in "''${targets[@]}"; do
+            printf '\nInner route to %s\n' "$target"
+            ip route get "$target" || true
+          done
+
+          printf '\nHandshake ages and transfer counters\n'
+          wg show "$iface" latest-handshakes | awk -v now="$(date +%s)" \
+            '{ if ($2 > 0) print $1, now - $2, "seconds ago"; else print $1, "never" }'
+          wg show "$iface" transfer
+        '';
+      });
 
     systemd.services.wireguard-route-guard = lib.mkIf (cfg.routeGuard.targets != []) {
       description = "Ensure selected hosts remain routed through WireGuard";

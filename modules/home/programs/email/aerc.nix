@@ -91,14 +91,28 @@
     PASSWORD_PATH = Path("${ttkPasswordPath}")
 
 
+    class ImapAuthenticationError(Exception):
+        pass
+
+
     try:
         password = PASSWORD_PATH.read_text().rstrip("\r\n")
+    except OSError as error:
+        print(f"TTK mail credential is unavailable: {error}", file=sys.stderr)
+        sys.exit(1)
+
+    try:
         context = ssl.create_default_context()
 
         with imaplib.IMAP4_SSL(
             "imap.ttk.hu", 993, ssl_context=context, timeout=20
         ) as imap:
-            imap.login(USERNAME, password)
+            try:
+                imap.login(USERNAME, password)
+            except imaplib.IMAP4.abort:
+                raise
+            except imaplib.IMAP4.error as error:
+                raise ImapAuthenticationError(str(error)) from error
             status, folders = imap.list()
             if status != "OK":
                 raise RuntimeError(f"IMAP LIST failed: {status}")
@@ -111,6 +125,16 @@
             code, _ = smtp.noop()
             if code != 250:
                 raise RuntimeError(f"SMTP NOOP failed: {code}")
+    except (ImapAuthenticationError, smtplib.SMTPAuthenticationError) as error:
+        print(f"TTK mail authentication failed: {error}", file=sys.stderr)
+        sys.exit(2)
+    except ssl.SSLError as error:
+        print(f"TTK mail TLS failed: {error}", file=sys.stderr)
+        sys.exit(3)
+    except (TimeoutError, ConnectionError, OSError, imaplib.IMAP4.abort,
+            smtplib.SMTPServerDisconnected) as error:
+        print(f"TTK mail connectivity failed: {error}", file=sys.stderr)
+        sys.exit(4)
     except Exception as error:
         print(f"TTK mail check failed: {error}", file=sys.stderr)
         sys.exit(1)
@@ -311,7 +335,6 @@
     runtimeInputs = [
       pkgs.coreutils
       pkgs.gnugrep
-      pkgs.libnotify
       pkgs.notmuch
       pkgs.util-linux
       mailSyncPackage
@@ -321,6 +344,7 @@
 
       account="''${1:-}"
       tier="''${2:-fast}"
+      scheduled="''${3:-}"
       case "$account:$tier" in
         personal:fast | personal:slow | work:fast | work:slow) ;;
         *)
@@ -333,27 +357,59 @@
       mkdir -p "$state_dir"
       chmod 0700 "$state_dir"
       exec 9>"$state_dir/$account.lock"
-      flock 9
+      retry_file="$state_dir/work.retry"
+      failures=0
+      retry_at=0
+      last_failure=""
+      if [[ "$account" == work ]]; then
+        flock -w 30 9
+        if [[ -r "$retry_file" ]]; then
+          read -r failures retry_at last_failure < "$retry_file" || true
+          [[ "$failures" =~ ^[0-5]$ ]] || failures=0
+          [[ "$retry_at" =~ ^[1-9][0-9]{0,9}$ ]] || retry_at=0
+        fi
+        if [[ "$scheduled" == --scheduled ]] && (( retry_at > $(date +%s) )); then
+          printf 'Work mail retry deferred until %s (%s).\n' "$(date -d "@$retry_at")" "$last_failure"
+          exit 0
+        fi
+      else
+        flock 9
+      fi
       export NOTMUCH_CONFIG="''${XDG_CONFIG_HOME:-$HOME/.config}/notmuch/default/config"
       sync_log="$(mktemp)"
       trap 'rm -f "$sync_log"' EXIT
 
-      sync_failed=false
-      if ! mbsync "$account-$tier" 2>&1 | tee "$sync_log"; then
-        sync_failed=true
+      command=(mbsync "$account-$tier")
+      if [[ "$account" == work ]]; then command=(timeout --kill-after=5s 120s "''${command[@]}"); fi
+      sync_status=0
+      if "''${command[@]}" 2>&1 | tee "$sync_log"; then
+        if grep -q '^Error:' "$sync_log"; then sync_status=1; fi
+      else
+        statuses=("''${PIPESTATUS[@]}")
+        sync_status="''${statuses[0]}"
+        if (( sync_status == 0 )); then sync_status=1; fi
       fi
-      if grep -q '^Error:' "$sync_log"; then
-        sync_failed=true
-      fi
-
-      if [[ "$sync_failed" == true ]]; then
-        notify-send \
-          "Mail synchronization failed ($account-$tier)" \
-          "Run: journalctl --user -u mail-sync-$account-$tier.service -e" \
-          || true
+      if (( sync_status != 0 )); then
+        if [[ "$account" == work ]]; then
+          failure="synchronization"
+          if (( sync_status == 124 || sync_status == 137 )) || grep -Eiq 'timed? out|timeout|socket error|no route|network is unreachable|connection refused|name resolution' "$sync_log"; then
+            failure="connectivity"
+          elif grep -Eiq 'certificate|TLS|SSL' "$sync_log"; then
+            failure="TLS"
+          elif grep -Eiq 'auth(entication)?[^:]* (failed|rejected)|login (failed|rejected)|AUTHENTICATIONFAILED' "$sync_log"; then
+            failure="authentication"
+          fi
+          if (( failures < 5 )); then failures=$((failures + 1)); fi
+          delay=$((120 << (failures - 1)))
+          if (( delay > 1800 )); then delay=1800; fi
+          printf '%s %s %s\n' "$failures" "$(( $(date +%s) + delay ))" "$failure" > "$retry_file.tmp"
+          mv -T -- "$retry_file.tmp" "$retry_file"
+          printf 'Work mail %s failure. Next automatic attempt in %s seconds.\n' "$failure" "$delay" >&2
+        fi
         exit 1
       fi
 
+      if [[ "$account" == work && -e "$retry_file" ]]; then unlink "$retry_file"; fi
       flock "$state_dir/notmuch.lock" notmuch new
     '';
   };
@@ -394,26 +450,6 @@
     '';
   };
 
-  ttkMailMonitor = pkgs.writeShellApplication {
-    name = "ttk-mail-monitor";
-    runtimeInputs = [
-      pkgs.libnotify
-      ttkMailCheck
-    ];
-    text = ''
-      set -euo pipefail
-
-      if ! error="$(ttk-mail-check 2>&1)"; then
-        printf '%s\n' "$error" >&2
-        notify-send \
-          "TTK mail authentication failed" \
-          "Run: ttk-mail-check; then rotate the agenix secret if needed" \
-          || true
-        exit 1
-      fi
-    '';
-  };
-
   mkMailSyncService = accountName: tier: {
     Unit = {
       Description = "Synchronize ${accountName} ${tier} mail channels";
@@ -422,7 +458,8 @@
     };
     Service = {
       Type = "oneshot";
-      ExecStart = "${lib.getExe mailSync} ${accountName} ${tier}";
+      ExecStart = "${lib.getExe mailSync} ${accountName} ${tier} --scheduled";
+      TimeoutStartSec = lib.mkIf (accountName == "work") "4m";
     };
   };
 
@@ -915,7 +952,6 @@ in {
     ttkOauthReauth
     ttkOauthCheck
     ttkMailCheck
-    ttkMailMonitor
     ttkMailPassword
     mailSync
     mailSyncEnable
@@ -978,7 +1014,8 @@ in {
       };
       Service = {
         Type = "oneshot";
-        ExecStart = lib.getExe ttkMailMonitor;
+        ExecStart = lib.getExe ttkMailCheck;
+        TimeoutStartSec = "2m";
       };
     };
   };

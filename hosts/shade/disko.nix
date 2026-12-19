@@ -73,6 +73,8 @@
                       mountpoint = "/persist";
                       mountOptions = ["subvol=persist" "compress=zstd" "noatime"];
                     };
+                    # Inherits the /persist mount while remaining outside its snapshots.
+                    "/persist/cache" = {};
                     "/home" = {
                       mountpoint = "/home";
                       mountOptions = ["subvol=home" "compress=zstd" "noatime"];

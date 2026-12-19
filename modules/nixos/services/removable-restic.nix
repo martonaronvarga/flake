@@ -17,6 +17,7 @@
       gnugrep
       mount
       restic
+      systemd
       util-linux
     ];
     text = ''
@@ -42,16 +43,28 @@
         exit 1
       fi
 
+      restore_forgejo=false
       cleanup() {
-        mountpoint -q ${lib.escapeShellArg cfg.mountPoint} && umount ${lib.escapeShellArg cfg.mountPoint} || true
-        cryptsetup status ${lib.escapeShellArg cfg.mapperName} >/dev/null 2>&1 &&
-          cryptsetup close ${lib.escapeShellArg cfg.mapperName} || true
+        status=$?
+        trap - EXIT
+        if [ "$restore_forgejo" = true ]; then
+          systemctl start forgejo.service || status=1
+        fi
+        if mountpoint -q ${lib.escapeShellArg cfg.mountPoint}; then
+          umount ${lib.escapeShellArg cfg.mountPoint} || status=1
+        fi
+        if cryptsetup status ${lib.escapeShellArg cfg.mapperName} >/dev/null 2>&1; then
+          cryptsetup close ${lib.escapeShellArg cfg.mapperName} || status=1
+        fi
+        exit "$status"
       }
       trap cleanup EXIT
+      trap 'exit 130' INT
+      trap 'exit 143' TERM
 
       cryptsetup open "$device" ${lib.escapeShellArg cfg.mapperName}
       install -d -m 0700 ${lib.escapeShellArg cfg.mountPoint}
-      mount -o subvolid=5 "$mapper" ${lib.escapeShellArg cfg.mountPoint}
+      mount -o subvolid=5,nodev,nosuid,noexec "$mapper" ${lib.escapeShellArg cfg.mountPoint}
 
       dusk_repo=${lib.escapeShellArg "${cfg.mountPoint}/dusk-restic/repository"}
       shade_mirror=${lib.escapeShellArg "${cfg.mountPoint}/shade-mirror"}
@@ -66,6 +79,19 @@
       export RESTIC_REPOSITORY="$dusk_repo"
       if [ ! -f "$dusk_repo/config" ]; then restic init; fi
       restic snapshots >/dev/null
+      ${lib.optionalString config.services.forgejo.dump.enable ''
+        # The complete Forgejo dump is the consistent recovery point. Leave it
+        # in the backup directory before resuming the service and copying state.
+        if systemctl is-active --quiet forgejo.service; then
+          restore_forgejo=true
+          systemctl stop forgejo.service
+        fi
+        systemctl restart forgejo-dump.service
+        if [ "$restore_forgejo" = true ]; then
+          systemctl start forgejo.service
+          restore_forgejo=false
+        fi
+      ''}
       restic backup ${quotedPaths}
       restic forget --prune --keep-daily 7 --keep-weekly 8 --keep-monthly 12
       restic check --read-data-subset=1G
@@ -80,6 +106,8 @@
       restic check --read-data-subset=1G
 
       btrfs scrub start -B ${lib.escapeShellArg cfg.mountPoint}
+      umount ${lib.escapeShellArg cfg.mountPoint}
+      cryptsetup close ${lib.escapeShellArg cfg.mapperName}
       install -d -m 0755 /var/lib/prometheus-node-exporter-textfiles
       printf 'dusk_external_backup_last_success_seconds %s\n' "$(date +%s)" \
         > /var/lib/prometheus-node-exporter-textfiles/external-backup.prom.tmp

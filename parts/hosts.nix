@@ -27,6 +27,21 @@
 
   inherit (inventory) network;
 
+  # Limit physical I/O as well as priority on Shade's single NVMe.
+  shadeResticLimits = {
+    Nice = 19;
+    CPUSchedulingPolicy = "idle";
+    IOSchedulingClass = "idle";
+    CPUWeight = 1;
+    IOWeight = 1;
+    CPUQuota = "25%";
+    IOReadIOPSMax = "/dev/nvme0n1 120";
+    IOReadBandwidthMax = "/dev/nvme0n1 6M";
+    IOWriteBandwidthMax = "/dev/nvme0n1 2M";
+    MemoryHigh = "1G";
+    Environment = ["GOMAXPROCS=1" "GOMEMLIMIT=512MiB"];
+  };
+
   mkHome = {
     user,
     homeDirectory ? "/home/${user}",
@@ -75,6 +90,7 @@
         (capabilities.mkWireGuardClient {
           hostName = "shade";
           privateKeyFile = "/run/agenix/shade-wg-private-key";
+          mtu = 1360;
           routeGuardTargets = [
             network.dusk.wireguard.address
           ];
@@ -82,18 +98,14 @@
         (capabilities.mkResticSftpJob {
           name = "shade-to-dusk";
           user = "usu";
-          identityFile = "/persist/home/usu/.ssh/id_ed25519";
+          identityFile =
+            if inventory.backups.dedicatedShadeSftp
+            then "/run/agenix/shade-dusk-restic-key"
+            else "/persist/home/usu/.ssh/id_ed25519";
           passwordFile = "/run/agenix/restic-shade-password";
           inhibitSleep = true;
-          serviceConfig = {
-            Nice = 15;
-            CPUSchedulingPolicy = "idle";
-            IOSchedulingClass = "idle";
-            CPUWeight = 10;
-            IOWeight = 10;
-            CPUQuota = "25%";
-          };
-          extraBackupArgs = ["--limit-upload=4096"];
+          serviceConfig = shadeResticLimits;
+          extraBackupArgs = ["--limit-upload=4096" "--no-scan" "--read-concurrency=1"];
           paths = [
             "/persist/home/usu"
             "/persist/state/opentofu/gloam"
@@ -101,12 +113,19 @@
           exclude = [
             "/persist/home/usu/.cache"
             "/persist/home/usu/.local/share/Trash"
+            "/persist/home/usu/documents/backup/llm-downloads"
+            "/persist/home/usu/downloads"
             "/persist/home/usu/.mozilla/firefox/*/cache2"
             "/persist/home/usu/flake/result"
             "/persist/home/usu/flake/result-*"
+            "**/.Trash-1000"
+            "**/.cache"
             "**/.direnv"
             "**/node_modules"
-            "**/target"
+            "/persist/cache"
+            "/persist/home/usu/.cargo/registry"
+            "**/target/debug"
+            "**/target/release"
           ];
           pruneOpts = [];
           checkOpts = [];
@@ -116,27 +135,27 @@
             Persistent = true;
           };
           target = {
-            user = "usu";
+            user =
+              if inventory.backups.dedicatedShadeSftp
+              then "shade-backup"
+              else "usu";
             host = network.dusk.wireguard.address;
-            repositoryPath = "/persist/backups/restic/shade";
+            repositoryPath =
+              if inventory.backups.dedicatedShadeSftp
+              then "/shade"
+              else "/persist/backups/restic/shade";
             hostKey = "${network.dusk.wireguard.address} ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHrll3wZxB7KTlmTMVXRwpQUNZpjoMIWEO58nM+lwL47";
             knownHostsName = "dusk-restic";
           };
         })
         (capabilities.mkResticSftpJob {
           name = "shade-to-dusk-maintenance";
+          enable = !inventory.backups.dedicatedShadeSftp;
           user = "usu";
           identityFile = "/persist/home/usu/.ssh/id_ed25519";
           passwordFile = "/run/agenix/restic-shade-password";
           inhibitSleep = true;
-          serviceConfig = {
-            Nice = 15;
-            CPUSchedulingPolicy = "idle";
-            IOSchedulingClass = "idle";
-            CPUWeight = 10;
-            IOWeight = 10;
-            CPUQuota = "25%";
-          };
+          serviceConfig = shadeResticLimits;
           pruneOpts = [
             "--keep-daily 7"
             "--keep-weekly 4"

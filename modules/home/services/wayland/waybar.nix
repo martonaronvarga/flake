@@ -38,7 +38,7 @@
             sed -n '/:\(vpn\|wireguard\)$/s/:.*//p' |
             sort -u |
             ${lib.getExe config.programs.fzf.package} --header='enter: connect  esc: cancel')" || exit 0
-          [[ -n "$connection" ]] && nmcli connection up id "$connection"
+          [[ -n "$connection" ]] && nmcli --ask connection up id "$connection"
           ;;
         disconnect)
           while IFS= read -r connection; do
@@ -84,17 +84,7 @@
     '';
   };
 
-  mkMutedConfig = compositor: let
-    isNiri = compositor == "niri";
-    workspaces =
-      if isNiri
-      then "niri/workspaces"
-      else "hyprland/workspaces";
-    language =
-      if isNiri
-      then "niri/language"
-      else "hyprland/language";
-  in
+  mkMutedConfig = compositor:
     json.generate "waybar-${compositor}-muted.json" {
       layer = "top";
       position = "top";
@@ -106,7 +96,7 @@
 
       "group/network" = {
         orientation = "horizontal";
-        modules = ["network#stats" "network#connection" "custom/vpn"];
+        modules = ["network#stats" "network#connection" "custom/vpn" "tray"];
         drawer = {
           transition-left-to-right = true;
           transition-duration = 500;
@@ -123,14 +113,6 @@
       "group/resources" = {
         orientation = "horizontal";
         modules = ["memory" "disk#root"];
-        drawer = {
-          transition-left-to-right = true;
-          transition-duration = 500;
-        };
-      };
-      "group/taskbar" = {
-        orientation = "horizontal";
-        modules = [workspaces language "tray"];
         drawer = {
           transition-left-to-right = true;
           transition-duration = 500;
@@ -288,21 +270,6 @@
         format = "";
         on-click = "wlogout";
         tooltip = false;
-      };
-      ${workspaces} = {
-        format = "{icon}";
-        on-click = "activate";
-        format-icons = {
-          active = "";
-          focused = "";
-          urgent = "";
-          default = "";
-        };
-      };
-      ${language} = {
-        format = "  {}";
-        format-en = "EN";
-        format-hu = "HU";
       };
     };
 

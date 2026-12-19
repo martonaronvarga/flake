@@ -17,6 +17,8 @@
         nix-output-monitor
         dix
         statix
+        shellcheck
+        python3
         nil
         git-cliff
         zsh

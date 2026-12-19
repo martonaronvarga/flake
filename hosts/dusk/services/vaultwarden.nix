@@ -7,21 +7,33 @@
 }: let
   inherit (inventory) domain network;
   vaultwardenDomain = "vault.${domain}";
-  vaultwardenEnvGuard = pkgs.writeShellScript "vaultwarden-env-guard" ''
-    set -eu
+  vaultwardenEnvGuard = pkgs.writeShellApplication {
+    name = "vaultwarden-env-guard";
+    runtimeInputs = [pkgs.jq];
+    text = ''
+      # systemd has already parsed both EnvironmentFiles for this command.
+      if [[ "''${SIGNUPS_ALLOWED:-}" != false || "''${INVITATIONS_ALLOWED:-}" != false ||
+        -n "''${SIGNUPS_DOMAINS_WHITELIST:-}" || -v ADMIN_TOKEN ||
+        "''${DISABLE_ADMIN_TOKEN:-false}" != false ||
+        "''${DATA_FOLDER:-}" != /var/lib/vaultwarden || -n "''${CONFIG_FILE:-}" || -n "''${ENV_FILE:-}" ]]; then
+        echo 'Vaultwarden environment violates the signup or admin policy.' >&2
+        exit 1
+      fi
 
-    env_file=${config.age.secrets.vaultwarden-env.path}
-
-    if ${pkgs.gnugrep}/bin/grep -Eq '^[[:space:]]*SIGNUPS_ALLOWED[[:space:]]*=[[:space:]]*true[[:space:]]*$' "$env_file"; then
-      echo "vaultwarden-env must not override SIGNUPS_ALLOWED=true" >&2
-      exit 1
-    fi
-
-    if ${pkgs.gnugrep}/bin/grep -Eq '^[[:space:]]*ADMIN_TOKEN[[:space:]]*=' "$env_file"; then
-      echo "vaultwarden-env must not expose the public admin panel with ADMIN_TOKEN" >&2
-      exit 1
-    fi
-  '';
+      settings="$DATA_FOLDER/config.json"
+      if [[ -e "$settings" ]] && ! jq -e '
+        type == "object" and
+        (.signups_allowed | . == null or . == false) and
+        (.invitations_allowed | . == null or . == false) and
+        (.signups_domains_whitelist | . == null or . == "") and
+        (.admin_token == null) and
+        (.disable_admin_token | . == null or . == false)
+      ' "$settings" >/dev/null 2>&1; then
+        echo 'Vaultwarden config.json violates the signup or admin policy.' >&2
+        exit 1
+      fi
+    '';
+  };
 in {
   services.vaultwarden = {
     enable = true;
@@ -42,7 +54,7 @@ in {
     after = ["wg-quick-${network.wireguard.interface}.service"];
     requires = ["wg-quick-${network.wireguard.interface}.service"];
     serviceConfig.ExecStartPre = lib.mkBefore [
-      "${vaultwardenEnvGuard}"
+      (lib.getExe vaultwardenEnvGuard)
     ];
   };
 

@@ -35,6 +35,8 @@ python3Packages.buildPythonApplication rec {
     pyyaml
   ];
 
+  patches = [./python-validity-readiness.patch];
+
   installPhase = ''
     runHook preInstall
 

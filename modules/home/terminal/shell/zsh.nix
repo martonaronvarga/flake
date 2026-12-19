@@ -17,6 +17,22 @@ in {
     nix-zsh-completions
   ];
 
+  # Persistence may create a dangling symlink before this activation runs.
+  # Preserve legacy files and never overwrite history already migrated.
+  home.activation.migrateZshHistory = lib.hm.dag.entryAfter ["writeBoundary"] ''
+    if [ ! -s "${config.programs.zsh.history.path}" ]; then
+      for legacy in "${config.xdg.dataHome}/.zsh_history" "${config.home.homeDirectory}/.zsh_history"; do
+        if [ -s "$legacy" ]; then
+          historyTarget="$(readlink -m "${config.programs.zsh.history.path}")"
+          run mkdir -p "$(dirname "$historyTarget")"
+          run cp "$legacy" "$historyTarget"
+          run chmod 600 "$historyTarget"
+          break
+        fi
+      done
+    fi
+  '';
+
   programs.zsh = {
     enable = true;
     enableCompletion = true;
@@ -32,7 +48,7 @@ in {
       ignorePatterns = ["rm *" "pkill *"];
       append = true;
       expireDuplicatesFirst = true;
-      path = "${config.xdg.dataHome}/.zsh_history";
+      path = "${config.xdg.configHome}/zsh/history";
     };
 
     envExtra = ''
@@ -45,9 +61,10 @@ in {
     '';
 
     shellAliases = {
+      codex = "nix shell nixpkgs#nodejs --command npx --yes @openai/codex@latest";
       eltehpc = "kitty +kitten ssh atlasz";
-      eltevpn = "sudo openfortivpn fw1.vpn.elte.hu:4443 --username usumusu";
-      eltevpnstop = "sudo pkill -TERM -x openfortivpn";
+      eltevpn = "nmcli --ask connection up id elte-vpn";
+      eltevpnstop = "nmcli connection down id elte-vpn";
       ssh = "kitty +kitten ssh";
       xopen = "xdg-open";
       c = "clear";
@@ -338,6 +355,9 @@ in {
       fzf-history-widget() {
         emulate -L zsh
         setopt localoptions pipefail no_aliases
+
+        # Include commands written by other shells before opening the picker.
+        fc -RI "$HISTFILE"
 
         local id command display selected
         selected="$({

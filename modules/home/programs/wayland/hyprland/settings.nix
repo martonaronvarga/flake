@@ -246,10 +246,13 @@ in {
         action = lib.generators.mkLuaInline ''function() hl.dispatch(hl.dsp.window.move({ monitor = "+1" })) end'';
       }
     ];
+    # Hyprland reads permissions only at startup and matches the running
+    # executable. Keep these paths exact, including wrapped binaries.
     permission = map (path: {_args = [(lib.escapeRegex path) "screencopy" "allow"];}) [
       "${inputs.hyprland.packages.${pkgs.stdenv.hostPlatform.system}.xdg-desktop-portal-hyprland}/libexec/.xdg-desktop-portal-hyprland-wrapped"
       (lib.getExe pkgs.grim)
       (lib.getExe config.programs.hyprlock.package)
+      (lib.getExe pkgs.hyprpicker) # grimblast --freeze
       "${pkgs.wluma}/bin/.wluma-wrapped"
       (lib.getExe pkgs.wl-screenrec)
     ];

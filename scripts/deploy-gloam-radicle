@@ -36,7 +36,6 @@ backup="/var/backups/radicle-edge/$stamp"
 sudo install -d -m 0750 "$backup"
 
 for path in \
-  /etc/iptables/rules.v4 \
   /etc/systemd/system/radicle-proxy.socket \
   /etc/systemd/system/radicle-proxy.service \
   /etc/nginx/sites-available/seed.martonaronvarga.dev \
@@ -74,21 +73,6 @@ sudo nginx -t
 sudo systemctl daemon-reload
 sudo systemctl enable --now radicle-proxy.socket
 sudo systemctl reload nginx
-sudo ufw allow 8776/tcp comment "Radicle seed"
-
-# Gloam's provider firewall restores a direct INPUT reject before the UFW
-# chains, so the UFW rule alone is not effective. Insert the exception before
-# the first reject and persist the complete ruleset for iptables.service.
-if ! sudo iptables -C INPUT -p tcp --dport 8776 -j ACCEPT 2>/dev/null; then
-  reject_line="$(sudo iptables -L INPUT --line-numbers -n | awk '$2 == "REJECT" { print $1; exit }')"
-  test -n "$reject_line"
-  sudo iptables -I INPUT "$reject_line" -p tcp --dport 8776 -j ACCEPT
-fi
-rules_tmp="$(mktemp)"
-sudo iptables-save >"$rules_tmp"
-sudo install -o root -g root -m 0644 "$rules_tmp" /etc/iptables/rules.v4
-rm -f "$rules_tmp"
-
 sudo systemctl --no-pager --full status radicle-proxy.socket
 REMOTE
 	;;

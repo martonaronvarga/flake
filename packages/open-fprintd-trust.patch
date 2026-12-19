@@ -1,0 +1,81 @@
+--- a/openfprintd/manager.py
++++ b/openfprintd/manager.py
+@@ -3,3 +3,3 @@
+ import logging
+-from openfprintd.device import Device
++from openfprintd.device import Device, PermissionDenied
+ 
+@@ -42,3 +42,10 @@
+ 
+-    # TODO: use a different interface name for this
++    def require_root(self, sender):
++        if self.bus_name.get_bus().get_unix_user(sender) != 0:
++            raise PermissionDenied()
++
++    @dbus.service.signal(dbus_interface=INTERFACE_NAME, signature='')
++    def DeviceReady(self):
++        pass
++
+     @dbus.service.method(dbus_interface=INTERFACE_NAME,
+@@ -49,3 +56,3 @@
+     def RegisterDevice(self, dev, sender, connection):
+-        # TODO: polkit: make sure we're talking to a root process!
++        self.require_root(sender)
+         logging.debug('RegisterDevice %s %s' % (sender, repr(dev)))
+@@ -57,2 +64,3 @@
+         wrap.set_target(dev, sender)
++        self.DeviceReady()
+         
+@@ -64,2 +72,3 @@
+     def Suspend(self, sender, connection):
++        self.require_root(sender)
+         logging.debug('Suspend')
+@@ -77,2 +86,3 @@
+     def Resume(self, sender, connection):
++        self.require_root(sender)
+         logging.debug('Resume')
+--- a/openfprintd/device.py
++++ b/openfprintd/device.py
+@@ -73,5 +73,13 @@
+         self.target = dbus.Interface(self.target, 'io.github.uunicorn.Fprint.Device')
+-        self.target.connect_to_signal('VerifyStatus', self.VerifyStatus)
+-        self.target.connect_to_signal('VerifyFingerSelected', self.VerifyFingerSelected)
+-        self.target.connect_to_signal('EnrollStatus', self.EnrollStatus)
++        self.target_sender = sender
++
++        def forward(callback):
++            def checked(*args, signal_sender=None):
++                if signal_sender == sender == self.target_sender and self.target is not None:
++                    callback(*args)
++            return checked
++
++        self.target.connect_to_signal('VerifyStatus', forward(self.VerifyStatus), sender_keyword='signal_sender')
++        self.target.connect_to_signal('VerifyFingerSelected', forward(self.VerifyFingerSelected), sender_keyword='signal_sender')
++        self.target.connect_to_signal('EnrollStatus', forward(self.EnrollStatus), sender_keyword='signal_sender')
+ 
+@@ -81,3 +89,4 @@
+                 logging.debug('%s went offline' % sender)
+-                self.unset_target()
++                if self.target_sender == sender:
++                    self.unset_target()
+                 #self.remove_from_connection()
+@@ -140,2 +149,3 @@
+     def DeleteEnrolledFingers(self, username, sender, connection):
++        self.manager.require_root(sender)
+         logging.debug('DeleteEnrolledFingers: %s' % username)
+@@ -157,2 +167,3 @@
+     def DeleteEnrolledFingers2(self, sender, connection):
++        self.manager.require_root(sender)
+         logging.debug('DeleteEnrolledFingers2')
+@@ -267,2 +278,3 @@
+     def EnrollStart(self, finger_name, sender, connection):
++        self.manager.require_root(sender)
+         logging.debug('EnrollStart')
+@@ -285,2 +297,3 @@
+     def EnrollStop(self, sender, connection):
++        self.manager.require_root(sender)
+         logging.debug('EnrollStop')
+@@ -308,2 +321,3 @@
+     def RunCmd(self, s, sender, connection):
++        self.manager.require_root(sender)
+         logging.debug('RunCmd')

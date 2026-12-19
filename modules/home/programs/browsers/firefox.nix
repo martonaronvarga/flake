@@ -16,6 +16,20 @@ in {
     };
     configPath = firefoxConfigPath;
     profiles = {
+      work = {
+        id = 1;
+        name = "work";
+        path = "work";
+        settings =
+          config.programs.firefox.profiles.default.settings
+          // {
+            # Keep workplace routing and authentication separate from personal
+            # browsing. The institution maintains the selective routing rules.
+            "network.proxy.type" = 2;
+            "network.proxy.autoconfig_url" = "http://www.it.ttk.mta.hu/egyebek/proxyKK.pac";
+            "signon.autologin.proxy" = false;
+          };
+      };
       default = {
         id = 0;
         name = "default";
@@ -194,11 +208,21 @@ in {
     };
   };
 
+  xdg.desktopEntries.firefox-work = {
+    name = "Firefox Work — TTK";
+    comment = "Separate Firefox profile using the HUN-REN TTK proxy";
+    exec = "${lib.getExe config.programs.firefox.package} --no-remote -P work %U";
+    icon = "firefox";
+    categories = ["Network" "WebBrowser"];
+    terminal = false;
+  };
+
   home.file = {
     # Firefox may create these before Home Manager owns the profile. Replace
     # them during activation so persisted browser state does not block login.
     "${firefoxConfigPath}/profiles.ini".force = lib.mkForce true;
     "${defaultProfilePath}/user.js".force = lib.mkForce true;
     "${defaultProfilePath}/search.json.mozlz4".force = lib.mkForce true;
+    "${firefoxConfigPath}/work/user.js".force = lib.mkForce true;
   };
 }

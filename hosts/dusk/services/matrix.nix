@@ -15,13 +15,18 @@
     text = ''
       set -euo pipefail
 
-      started="$(date +%s)"
+      started="$(date +%s.%N)"
       systemctl kill --signal=SIGUSR2 continuwuity.service
 
-      deadline=$((started + 600))
-      while ! find ${databaseBackup} -type f -newermt "@$started" -print -quit | grep -q .; do
+      deadline=$((''${started%%.*} + 600))
+      completion='^Done\. Currently have [1-9][0-9]* backups\.$'
+      while true; do
+        if journalctl --unit=continuwuity.service --since "@$started" --output cat --no-pager | grep -Ex "$completion" >/dev/null &&
+          find ${databaseBackup} -type f -newermt "@$started" -print -quit | grep -q .; then
+          break
+        fi
         if [ "$(date +%s)" -ge "$deadline" ]; then
-          echo "Continuwuity did not produce a fresh database backup within 10 minutes." >&2
+          echo "Continuwuity did not report completion of a fresh database backup within 10 minutes." >&2
           exit 1
         fi
         sleep 5
@@ -35,25 +40,53 @@
   };
   weeklyArchive = pkgs.writeShellApplication {
     name = "continuwuity-weekly-archive";
-    runtimeInputs = with pkgs; [coreutils findutils gnutar zstd];
+    runtimeInputs = with pkgs; [coreutils gnutar zstd];
     text = ''
       set -euo pipefail
+      umask 077
+      root="''${1:-/}"
+      root="''${root%/}"
+      weekly="$root${weeklyBackup}"
+      metrics="$root${metricsDir}"
 
-      stamp="$(date --utc +%Y%m%dT%H%M%SZ)"
-      archive=${weeklyBackup}/continuwuity-"$stamp".tar.zst
-      tar --zstd -C / -cpf "$archive" \
+      stamp="$(date --utc +%Y%m%dT%H%M%S%NZ)"
+      archive="$weekly/continuwuity-$stamp.tar.zst"
+      staged="$(mktemp "$weekly/.continuwuity-XXXXXXXX")"
+      trap 'if [[ -e "$staged" ]]; then unlink "$staged"; fi' EXIT
+      tar --zstd -C "''${root:-/}" -cpf "$staged" \
         persist/backups/continuwuity/database \
         var/lib/continuwuity/media
+      tar --zstd -tf "$staged" >/dev/null
+      mv -T -- "$staged" "$archive"
+      touch "$archive.verified"
 
-      find ${weeklyBackup} -maxdepth 1 -type f -name 'continuwuity-*.tar.zst' \
-        -printf '%T@ %p\n' | sort -nr | tail -n +5 | cut -d' ' -f2- | xargs -r rm --
+      # Only verified archives count toward retention, including older archives
+      # created before verification was introduced.
+      count=0
+      shopt -s nullglob
+      archives=("$weekly"/continuwuity-*.tar.zst)
+      for ((index = ''${#archives[@]} - 1; index >= 0; index--)); do
+        archive="''${archives[index]}"
+        marker="$archive.verified"
+        if [[ ! -f "$marker" || "$archive" -nt "$marker" ]]; then
+          if ! tar --zstd -tf "$archive" >/dev/null; then
+            echo "Ignoring invalid archive: $archive" >&2
+            continue
+          fi
+          touch "$marker"
+        fi
+        if (( count < 4 )); then
+          count=$((count + 1))
+        else
+          unlink "$archive"
+          unlink "$marker"
+        fi
+      done
 
-      metric_tmp=${metricsDir}/continuwuity-weekly.prom.tmp
+      metric_tmp="$metrics/continuwuity-weekly.prom.tmp"
       printf 'continuwuity_weekly_archive_last_success_seconds %s\n' "$(date +%s)" > "$metric_tmp"
-      printf 'continuwuity_weekly_archive_count %s\n' \
-        "$(find ${weeklyBackup} -maxdepth 1 -type f -name 'continuwuity-*.tar.zst' | wc -l)" \
-        >> "$metric_tmp"
-      mv "$metric_tmp" ${metricsDir}/continuwuity-weekly.prom
+      printf 'continuwuity_weekly_archive_count %s\n' "$count" >> "$metric_tmp"
+      mv "$metric_tmp" "$metrics/continuwuity-weekly.prom"
     '';
   };
 in {

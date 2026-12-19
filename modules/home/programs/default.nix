@@ -1,4 +1,4 @@
-{pkgs, ...}: {
+_: {
   imports = [
     ./launchers/fuzzel.nix
     ./browsers/firefox.nix
@@ -7,9 +7,5 @@
     ./email/aerc.nix
     ./media
     ./gtk.nix
-  ];
-
-  home.packages = with pkgs; [
-    openfortivpn
   ];
 }

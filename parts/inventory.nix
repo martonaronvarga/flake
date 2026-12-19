@@ -28,6 +28,8 @@ in {
     ];
   };
 
+  backups.dedicatedShadeSftp = false; # Enable after the independent restore drill, then switch Dusk before Shade.
+
   network = {
     wireguard = {
       subnet = "10.200.200.0/24";

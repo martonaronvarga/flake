@@ -1,14 +1,37 @@
 {
+  config,
   inputs,
+  lib,
   pkgs,
   ...
 }: let
   font_family = "Terminess Nerd Font";
 in {
+  systemd.user.services.hyprlock-session = {
+    Unit = {
+      Description = "Lock the Wayland session";
+      PartOf = ["graphical-session.target"];
+      Requisite = ["graphical-session.target"];
+      ConditionEnvironment = "WAYLAND_DISPLAY";
+    };
+    Service = {
+      Type = "notify";
+      ExecStart = lib.getExe config.programs.hyprlock.package;
+      TimeoutStartSec = 10;
+    };
+  };
+
   programs.hyprlock = {
     enable = true;
 
-    package = inputs.hyprlock.packages.${pkgs.stdenv.hostPlatform.system}.hyprlock;
+    package = inputs.hyprlock.packages.${pkgs.stdenv.hostPlatform.system}.hyprlock.overrideAttrs (old: {
+      patches =
+        (old.patches or [])
+        ++ [
+          ../../../../packages/hyprlock-session-ready.patch
+          ../../../../packages/hyprlock-fingerprint-recovery.patch
+        ];
+    });
 
     settings = {
       general = {

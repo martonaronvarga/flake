@@ -1,0 +1,30 @@
+--- a/dbus_service/dbus-service
++++ b/dbus_service/dbus-service
+@@ -8,6 +8,7 @@
+ import pwd
+ import re
+ import signal
++import socket
+ import sys
+ import time
+ import typing
+@@ -131,7 +132,7 @@
+                     self.VerifyStatus('verify-no-match', True)
+             except usb_core.USBError as e:
+                 logging.exception(e)
+-                self.VerifyStatus('verify-no-match', True)
++                self.VerifyStatus('verify-disconnected', True)
+                 loop.quit()
+             except Exception as e:
+                 logging.exception(e)
+@@ -283,5 +284,10 @@
+             mgr = bus.get_object(name, '/net/reactivated/Fprint/Manager')
+             mgr = dbus.Interface(mgr, 'net.reactivated.Fprint.Manager')
+             mgr.RegisterDevice(svc)
++            notify = os.environ.get("NOTIFY_SOCKET")
++            if notify:
++                address = "\0" + notify[1:] if notify.startswith("@") else notify
++                with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as sock:
++                    sock.sendto(b"READY=1", address)
+
+     watcher = bus.watch_name_owner('net.reactivated.Fprint', watch_cb)

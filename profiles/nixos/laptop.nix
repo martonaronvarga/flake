@@ -16,6 +16,9 @@
       HandlePowerKey = lib.mkDefault "suspend";
       HandleLidSwitch = lib.mkDefault "suspend";
       HandleLidSwitchExternalPower = lib.mkDefault "lock";
+      # Protect maintenance jobs holding a sleep inhibitor on lid close too.
+      LidSwitchIgnoreInhibited = false;
+      PowerKeyIgnoreInhibited = false;
     };
   };
 

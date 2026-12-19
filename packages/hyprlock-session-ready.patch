@@ -1,0 +1,20 @@
+--- a/src/core/hyprlock.cpp
++++ b/src/core/hyprlock.cpp
+@@ -11,4 +11,5 @@
+ #include <chrono>
+ #include <hyprutils/memory/UniquePtr.hpp>
++#include <systemd/sd-daemon.h>
+ #include <sys/wait.h>
+ #include <sys/poll.h>
+@@ -850,2 +851,3 @@
+     m_sLockState.locked = true;
++    sd_notify(0, "READY=1");
+ }
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -89,4 +89,5 @@
+   hyprutils>=0.11.0
+   sdbus-c++>=2.0.0
++  libsystemd
+   hyprgraphics>=0.1.6)
+ find_library(PAM_FOUND NAMES pam libpam)

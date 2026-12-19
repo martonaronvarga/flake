@@ -4,6 +4,7 @@
   ...
 }: let
   runner = self.nixosConfigurations.dusk.config.systemd.services.gitea-runner-dusk;
+  duskFirewall = self.nixosConfigurations.dusk.config.networking.firewall;
   image = pkgs.dockerTools.buildLayeredImage {
     name = "ci-network-test";
     tag = "latest";
@@ -14,7 +15,20 @@ in {
   name = "rootless-ci";
   requiredFeatures.kvm = false;
   nodes.machine = {pkgs, ...}: {
-    imports = [../modules/nixos/services/rootless-ci.nix];
+    imports = [../modules/nixos/services/rootless-ci.nix ../modules/nixos/host-hardening.nix];
+    services = {
+      smartd.enable = false;
+      btrfs.autoScrub.enable = false;
+      openssh = {
+        enable = true;
+        openFirewall = false;
+      };
+      prometheus.exporters.node = {
+        enable = true;
+        listenAddress = "127.0.0.1";
+        enabledCollectors = ["systemd" "cpu" "diskstats" "filesystem" "loadavg" "meminfo" "netdev"];
+      };
+    };
     local.rootlessCi = {
       enable = true;
       images = [image];
@@ -31,14 +45,23 @@ in {
         };
     };
     virtualisation.memorySize = 2048;
-    environment.systemPackages = [pkgs.curl pkgs.python3];
-    networking.firewall.allowedTCPPorts = [8080];
+    environment.systemPackages = [pkgs.curl pkgs.python3 pkgs.netcat-openbsd pkgs.apparmor-utils];
+    networking.firewall = {
+      allowedTCPPorts = [8080];
+      inherit (duskFirewall) extraInputRules;
+      interfaces.wg0.allowedTCPPorts = [22];
+    };
   };
   testScript = ''
     import shlex
 
     machine.start()
     machine.wait_for_unit("multi-user.target")
+    machine.wait_for_unit("prometheus-node-exporter.service")
+    machine.succeed("curl --fail http://127.0.0.1:9100/metrics | grep '^node_cpu_seconds_total'")
+    machine.succeed("printf 'private-fixture' > /tmp/exporter-secret && chmod 0644 /tmp/exporter-secret")
+    machine.fail("aa-exec -p node-exporter -- cat /tmp/exporter-secret")
+    machine.succeed("aa-exec -p node-exporter -- cat /proc/stat")
     machine.wait_for_unit("user@986.service")
     user = "runuser -u gitea-runner -- env HOME=/var/lib/gitea-runner XDG_RUNTIME_DIR=/run/user/986 "
     machine.succeed("systemctl start ci-client.service")
@@ -50,6 +73,19 @@ in {
     # A separate network namespace provides deterministic public/private
     # destinations without depending on Internet availability in the sandbox.
     machine.succeed("ip netns add fixture")
+    machine.succeed("ip link add enp0s31f6 type veth peer name lan-peer")
+    machine.succeed("ip link set lan-peer netns fixture")
+    machine.succeed("ip addr add 192.168.0.21/24 dev enp0s31f6 && ip link set enp0s31f6 up")
+    machine.succeed("ip -n fixture addr add 192.168.0.22/24 dev lan-peer && ip -n fixture link set lan-peer up")
+    machine.succeed("ip -n fixture addr add 198.51.100.22/32 dev lan-peer && ip route add 198.51.100.22/32 via 192.168.0.22")
+    machine.succeed("ip addr add 2001:db8:20::1/64 dev enp0s31f6 && ip -n fixture addr add 2001:db8:20::2/64 dev lan-peer")
+    machine.succeed("ip link add wg0 type veth peer name wg-peer && ip link set wg-peer netns fixture")
+    machine.succeed("ip addr add 10.200.201.1/24 dev wg0 && ip link set wg0 up")
+    machine.succeed("ip -n fixture addr add 10.200.201.2/24 dev wg-peer && ip -n fixture link set wg-peer up")
+    machine.succeed("ip netns exec fixture nc -z -w 3 192.168.0.21 22")
+    machine.succeed("ip netns exec fixture nc -z -w 3 10.200.201.1 22")
+    machine.fail("ip netns exec fixture nc -z -w 3 -s 198.51.100.22 192.168.0.21 22")
+    machine.fail("ip netns exec fixture nc -6 -z -w 3 2001:db8:20::1 22")
     machine.succeed("ip link add fixture-host type veth peer name fixture-peer")
     machine.succeed("ip link set fixture-peer netns fixture")
     machine.succeed("ip addr add 10.77.0.1/24 dev fixture-host")
