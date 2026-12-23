@@ -1584,11 +1584,11 @@
         "nixpkgs": "nixpkgs_4"
       },
       "locked": {
-        "lastModified": 1798058851,
-        "narHash": "sha256-tw8n+x3N945hAWA+yKILIgiUWj5mRuzoEU4Gig8m6ro=",
+        "lastModified": 1798060241,
+        "narHash": "sha256-hzHnDNpb4UuenxZ57Em/VSpWkVxVHa2HM8+mTODNPwA=",
         "ref": "main",
-        "rev": "cab9f4072de8694ff14abd69b6ad87a92825de28",
-        "revCount": 49,
+        "rev": "243796463c26f396bd1858e1a9041ceafd05ae7f",
+        "revCount": 50,
         "type": "git",
         "url": "https://git.martonaronvarga.dev/usu/martonaronvarga.dev.git"
       },
