@@ -86,6 +86,8 @@
       metric_tmp="$metrics/continuwuity-weekly.prom.tmp"
       printf 'continuwuity_weekly_archive_last_success_seconds %s\n' "$(date +%s)" > "$metric_tmp"
       printf 'continuwuity_weekly_archive_count %s\n' "$count" >> "$metric_tmp"
+      # Only the metrics need to be readable by node-exporter under umask 077.
+      chmod 0644 "$metric_tmp"
       mv "$metric_tmp" "$metrics/continuwuity-weekly.prom"
     '';
   };

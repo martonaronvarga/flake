@@ -49,8 +49,10 @@ ordinary `nix build` work to Dusk without going through Forgejo Actions.
 
 ## Repository map
 
-- `parts/hosts.nix` registers every host and assembles its profiles,
-  capabilities, deployment settings, and Home Manager configuration.
+- `parts/hosts.nix` registers each host, its modules, and any deployment settings.
+- `profiles/nixos/wireguard-client.nix` connects the laptops to Gloam.
+- `lib/mkServerDisk.nix` defines the shared Dusk and Gloam disk layout.
+  Each host supplies its own device, partition sizes, and LUKS settings.
 - `parts/inventory.nix` is the shared map of addresses, ports, domain names,
   and mail/etc. identities.
 - `hosts/<host>/` contains hardware, storage, persistence, and services that
@@ -68,7 +70,8 @@ ordinary `nix build` work to Dusk without going through Forgejo Actions.
 
 Host registration is deliberately centralized. `parts/hosts.nix` generates the
 NixOS configurations, package aliases such as `.#shade`, and Colmena nodes from
-the same declarations.
+the same declarations. The configuration check compares each Colmena node’s
+system derivation with its flake counterpart and fails on any difference.
 
 ## Everyday commands
 
@@ -81,7 +84,17 @@ nix develop
 
 ### Format and validate
 
-The complete pre-deployment check is:
+From the checkout, run `nix run .#check-fast` for formatting, lint and
+offline script tests. Use `nix run .#check-host -- shade` to evaluate one
+host's system derivation without building it. The same command accepts
+`dusk` or `gloam`.
+
+Forgejo runs `check-fast` on pushes and manual dispatches. For a reviewed
+checkout on a trusted x86_64 Linux host, `nix run .#check-vms` runs the two
+VM checks through the local Nix daemon with one build at a time. This keeps
+the rootless CI containers isolated from the host.
+
+Run the full checks before deployment.
 
 ```sh
 nix fmt .
@@ -99,8 +112,10 @@ nix build .#dusk
 ```
 
 `nix flake check` evaluates all declared hosts and also checks formatting,
-Statix, and dead Nix code. The explicit builds are still useful before a real
-deployment because they realize the full system closures.
+Statix, and dead Nix code. It tests monitoring variants, backup settings,
+mail policy, and fingerprint package installation. The VM tests exercise rootless
+CI, Restic, and encrypted root and home rollback. The explicit builds
+realize the full system closures before deployment.
 
 ### Switch Shade
 
@@ -277,14 +292,73 @@ target directory. Use `cargo metadata --offline --no-deps --format-version 1`
 to inspect both paths. Isolated automation should set both `CARGO_TARGET_DIR`
 and `CARGO_BUILD_BUILD_DIR` and disable incremental builds.
 
-Run `shade-cache-clean` to preview eviction. The AC-only weekly timer runs it
-with `--apply`. It considers allowlisted cache entries older than a day, trims
+Run `shade-cache-clean` to preview eviction. Every six hours on AC power,
+`--scheduled` checks a success marker on the cache subvolume. A full cleanup
+is due weekly or daily below 80 GiB free. A skipped battery run leaves
+the marker unchanged. The cleaner considers entries older than a day, trims
 over-budget groups oldest first and expires Cargo builds after 30 days.
 Below 80 GiB free it tries to recover to 120 GiB. Busy entries can prevent
 reaching the goal. The preview cannot predict actual freed blocks.
+uv and npm use their own pruning and verification commands when space is
+needed. Go module sources, Cargo archives and Hugging Face datasets count
+toward their budgets but are preserved. The `maintenance.slice` limit is shared
+with Restic so simultaneous runs cannot each consume the full I/O budget.
 Inspect runs with `journalctl -u shade-cache-clean.service`.
 
 On restore, setup recreates a missing subvolume or empty stub. If a normal
 directory contains files, inspect and relocate them before restarting
 `shade-cache-setup.service`. Home Manager refuses to overwrite an existing
 Cargo registry directory. Verify and migrate it while Cargo is idle.
+
+### Recovery on Shade
+
+Home Manager persists both `~/.codex` and `~/.agents`. Preserve the entire
+`.agents` directory, including its skill lockfile, when moving machines.
+Restore the privately licensed TX-02 archive before a clean desktop build.
+
+```sh
+nix-store --add-fixed sha256 /persist/home/usu/.local/share/licensed-fonts/berkeley-mono.zip
+```
+
+The archive is covered by Shade’s home backup. Keep it out of Git and public
+caches. Downloads remain excluded. System timer stamps survive root rollback
+under `/persist/var/lib/systemd/timers`.
+
+### Operations on Shade
+
+Each [mail account](modules/home/programs/email/accounts.nix) has an
+`automaticSync` option. It controls scheduled IMAP sync, credential checks,
+aerc polling, unified checks and inbox listeners. Only personal mail opts in.
+Work sync is paused. For a deliberate one-off attempt, run `mail-sync work fast`.
+Changing the marker alone cannot enable automatic work sync.
+
+Dusk monitors Shade over WireGuard. Short laptop outages are expected.
+After 36 hours offline, check power and connectivity with
+`sudo wireguard-diagnose`. For missing telemetry check
+`journalctl -u shade-telemetry.service`. A Gloam mirror older than 48 hours
+while Shade is online warrants checking
+`journalctl -u gloam-capacity-state-snapshot.service`. Personal backups
+continue using the last verified mirror on refresh failure. Dusk reads the
+latest completed Shade home snapshot every 15 minutes. A missing snapshot or
+one older than 48 hours triggers a warning even while Shade is offline.
+
+### Private Gloam deployment files
+
+Ubuntu is the live deployment. Keep its local scripts out of Git and the Nix
+store. On Shade, run the following from the working tree after editing local
+deployment inputs. The first command saves a version, the second checks for
+drift. Checkout requires a destination that does not exist.
+
+```sh
+nix run .#gloam-ops -- snapshot
+nix run .#gloam-ops -- status
+nix run .#gloam-ops -- list
+nix run .#gloam-ops -- checkout VERSION ~/documents/gloam-recovery
+```
+
+The private directory `/persist/home/usu/.local/share/gloam-ops` is covered
+by Shade's backup paths. Restore it first when recovering on a fresh machine.
+The [manifest](scripts/gloam-ops.py) lists the exact scripts, service units,
+proxy and OpenTofu files. Credentials, live state, and variable files must
+stay outside those inputs. Recover credentials via agenix and use the
+verified state mirror separately. Checkouts perform no deployment.

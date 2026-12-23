@@ -15,14 +15,18 @@
     HF_DATASETS_CACHE = "${root}/models/datasets";
     ALKAT_BUILD_CACHE = "${root}/cargo/bench";
   };
-  cleaner = pkgs.writeShellScriptBin "shade-cache-clean" ''
-    exec ${pkgs.python3}/bin/python3 -I -B ${./cache-clean.py} "$@"
-  '';
+  cleaner = pkgs.writeShellApplication {
+    name = "shade-cache-clean";
+    runtimeInputs = [pkgs.uv pkgs.nodejs];
+    text = ''
+      exec ${pkgs.python3}/bin/python3 -I -B ${./cache-clean.py} "$@"
+    '';
+  };
 in {
   environment.systemPackages = [cleaner];
 
   home-manager.users.usu = {lib, ...}: {
-    xdg.cacheHome = lib.mkForce env.XDG_CACHE_HOME;
+    xdg.cacheHome = env.XDG_CACHE_HOME;
     home = {
       sessionVariables = builtins.removeAttrs env ["XDG_CACHE_HOME"];
       file.".cargo/config.toml".text = ''
@@ -43,6 +47,18 @@ in {
     };
   };
   systemd = {
+    slices.maintenance = {
+      description = "Shared laptop budget for backup and cache maintenance";
+      sliceConfig = {
+        CPUWeight = 1;
+        IOWeight = 1;
+        CPUQuota = "25%";
+        IOReadIOPSMax = "/dev/nvme0n1 120";
+        IOReadBandwidthMax = "/dev/nvme0n1 6M";
+        IOWriteBandwidthMax = "/dev/nvme0n1 2M";
+        MemoryHigh = "1G";
+      };
+    };
     services = {
       # Nested subvolume, visible with /persist itself. Never populate a plain
       # directory left behind by a snapshot restore.
@@ -83,16 +99,12 @@ in {
         serviceConfig = {
           Type = "oneshot";
           User = "usu";
-          ExecStart = "${cleaner}/bin/shade-cache-clean --apply";
+          ExecStart = "${cleaner}/bin/shade-cache-clean --scheduled";
           Nice = 19;
           CPUSchedulingPolicy = "idle";
           IOSchedulingClass = "idle";
-          CPUWeight = 1;
-          IOWeight = 1;
+          Slice = "maintenance.slice";
           CPUQuota = "15%";
-          IOReadBandwidthMax = "/dev/nvme0n1 6M";
-          IOReadIOPSMax = "/dev/nvme0n1 120";
-          MemoryHigh = "1G";
           ProtectSystem = "strict";
           ReadWritePaths = [root];
           NoNewPrivileges = true;
@@ -103,7 +115,8 @@ in {
     timers.shade-cache-clean = {
       wantedBy = ["timers.target"];
       timerConfig = {
-        OnCalendar = "Sat *-*-* 04:15:00";
+        # Cheap eligibility checks also catch missed runs after battery use.
+        OnCalendar = "*-*-* 00/6:15:00";
         RandomizedDelaySec = "45m";
         Persistent = true;
       };

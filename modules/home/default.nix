@@ -1,8 +1,4 @@
-{
-  homeDirectory,
-  homeUser,
-  ...
-}: {
+_: {
   imports = [
     ./persistence.nix
     ./programs
@@ -12,8 +8,6 @@
   ];
 
   home = {
-    username = homeUser;
-    inherit homeDirectory;
     stateVersion = "24.11";
     extraOutputsToInstall = ["doc" "devdoc"];
   };

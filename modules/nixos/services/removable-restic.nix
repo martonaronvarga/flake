@@ -119,31 +119,27 @@ in {
   options.local.backups.removable = {
     enable = lib.mkEnableOption "manual encrypted removable Restic backup";
     deviceById = lib.mkOption {
-      type = lib.types.str;
-      default = "";
+      type = lib.types.externalPath;
     };
     luksUuid = lib.mkOption {
-      type = lib.types.str;
-      default = "";
+      type = lib.types.nonEmptyStr;
     };
     mapperName = lib.mkOption {
       type = lib.types.str;
       default = "dusk-backup";
     };
     mountPoint = lib.mkOption {
-      type = lib.types.str;
+      type = lib.types.externalPath;
       default = "/mnt/dusk-backup";
     };
     passwordFile = lib.mkOption {
-      type = lib.types.str;
-      default = "";
+      type = lib.types.externalPath;
     };
     shadePasswordFile = lib.mkOption {
-      type = lib.types.str;
-      default = "";
+      type = lib.types.externalPath;
     };
     shadeRepository = lib.mkOption {
-      type = lib.types.str;
+      type = lib.types.externalPath;
       default = "/persist/backups/restic/shade";
     };
     paths = lib.mkOption {
@@ -157,9 +153,9 @@ in {
           "/var/lib/forgejo"
           "/var/lib/continuwuity"
           "/var/lib/vaultwarden"
-          "/var/lib/radicle"
           "/var/lib/martonaronvarga"
         ]
+        ++ lib.optional inventory.radicle.enable "/var/lib/radicle"
         ++ lib.optionals inventory.matrixLab.enable [
           "/persist/backups/matrix"
           "/var/lib/matrix-synapse"
@@ -174,10 +170,6 @@ in {
       {
         assertion = lib.hasPrefix "/dev/disk/by-id/" cfg.deviceById;
         message = "removable backup deviceById must use /dev/disk/by-id";
-      }
-      {
-        assertion = cfg.luksUuid != "" && cfg.passwordFile != "" && cfg.shadePasswordFile != "";
-        message = "removable backup requires LUKS UUID and both Restic password files";
       }
     ];
     environment.systemPackages = [backup];

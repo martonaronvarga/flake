@@ -5,6 +5,7 @@
   archive = self.nixosConfigurations.dusk.config.systemd.services.continuwuity-weekly-archive.serviceConfig.ExecStart;
 in
   pkgs.runCommand "matrix-backup-retention-test" {nativeBuildInputs = [pkgs.gnutar pkgs.zstd];} ''
+    umask 077
     tree="$PWD/tree"
     weekly="$tree/persist/backups/continuwuity/weekly"
     metrics="$tree/var/lib/prometheus-node-exporter-textfiles"
@@ -27,6 +28,8 @@ in
     mkdir -p "$tree/var/lib/continuwuity/media"
     ${archive} "$tree"
     grep -Fx 'continuwuity_weekly_archive_count 4' "$metrics/continuwuity-weekly.prom"
+    test "$(stat -c %a "$metrics/continuwuity-weekly.prom")" = 644
+    test -z "$(find "$weekly" -type f -perm /077 -print -quit)"
     test "$(find "$weekly" -name '*.verified' | wc -l)" = 4
     test ! -e "$weekly/continuwuity-20000101T000000Z.tar.zst"
     test -f "$weekly/continuwuity-20000102T000000Z.tar.zst"

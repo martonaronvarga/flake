@@ -55,3 +55,44 @@ with tempfile.TemporaryDirectory() as tmp:
         with patch.dict(cleaner.GROUPS, npm=(budget, ("npm/_npx/*",))):
             cleaner.cleanup(root, True, lambda: 150 * cleaner.GIB)
         assert not entries[0].exists() and entries[1].exists()
+
+    now = time.time()
+    assert cleaner.due(None, now, 150 * cleaner.GIB)
+    assert not cleaner.due(now - 2 * cleaner.DAY, now, 150 * cleaner.GIB)
+    assert cleaner.due(now - 2 * cleaner.DAY, now, 75 * cleaner.GIB)
+    assert cleaner.due(now - 7 * cleaner.DAY, now, 150 * cleaner.GIB)
+    with patch.object(cleaner, "cleanup", side_effect=RuntimeError):
+        try:
+            cleaner.scheduled(root)
+        except RuntimeError:
+            pass
+        assert not (root / ".last-clean").exists()
+    with patch.object(cleaner, "cleanup") as clean:
+        cleaner.scheduled(root)
+        cleaner.scheduled(root)
+        clean.assert_called_once_with(root, apply=True)
+
+    protected = {
+        "registry": "cargo/registry/cache",
+        "general": "go/pkg/mod",
+        "models": "models/datasets",
+        "python": "python/uv",
+        "npm": "npm/_cacache",
+    }
+    for group, relative in protected.items():
+        path = root / relative
+        path.mkdir(parents=True)
+        (path / "recent").touch()
+        blob = path / "old"
+        blob.write_bytes(os.urandom(16384))
+        os.utime(blob, (old, old))
+    totals, candidates = cleaner.inventory(root)
+    assert all(totals[group] > 0 for group in protected)
+    assert [entry[0] for entry in candidates] == sorted(entry[0] for entry in candidates)
+    with patch.object(cleaner, "activity", return_value=({"python3"}, set())), \
+            patch.object(cleaner.subprocess, "run") as prune:
+        cleaner.cleanup(root, True, lambda: 60 * cleaner.GIB)
+        assert sorted(c.args[0][0] for c in prune.call_args_list) == ["npm", "uv"]
+    assert all((root / path / "old").exists() for path in protected.values())
+    assert cleaner.busy("models", root / "models", (set(), {root / "models/model"}))
+    assert not cleaner.busy("models", root / "models", ({"python3"}, set()))

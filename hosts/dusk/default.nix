@@ -22,7 +22,57 @@
     ./services/radicle.nix
   ];
 
-  networking.hostName = "dusk";
+  age = {
+    identityPaths = ["/persist/etc/agenix/dusk-age-key.txt"];
+    secrets = {
+      grafana-admin-password = {
+        file = ../../secrets/grafana_admin_password.age;
+        owner = "grafana";
+      };
+      grafana-secret-key = {
+        file = ../../secrets/grafana_secret_key.age;
+        owner = "grafana";
+      };
+      usu-password-hash = {
+        file = ../../secrets/usu_password_hash.age;
+        owner = "root";
+      };
+      dusk-wg-private-key = {
+        file = ../../secrets/dusk_wg_private_key.age;
+        owner = "root";
+      };
+      forgejo-mailer-password = {
+        file = ../../secrets/forgejo_mailer_password.age;
+        owner = "forgejo";
+      };
+      forgejo-runner-token = {
+        file = ../../secrets/forgejo_runner_token.age;
+        owner = "root";
+        group = "forgejo-runner-secret";
+        mode = "0440";
+      };
+      radicle-seed-key = lib.mkIf inventory.radicle.enable {
+        file = ../../secrets/radicle_seed_key.age;
+        owner = "radicle";
+      };
+      restic-external-password = {
+        file = ../../secrets/restic_external_password.age;
+        owner = "root";
+      };
+      restic-shade-password = {
+        file = ../../secrets/restic_shade_password.age;
+        owner = "root";
+      };
+      vaultwarden-env = {
+        file = ../../secrets/vaultwarden_env.age;
+        owner = "vaultwarden";
+      };
+      website-env = {
+        file = ../../secrets/website_env.age;
+        owner = "martonaronvarga";
+      };
+    };
+  };
 
   local = {
     backups.removable = {
@@ -38,79 +88,6 @@
         "cryptswap"
       ];
     };
-
-    agenix = {
-      identityPaths = ["/persist/etc/agenix/dusk-age-key.txt"];
-      secrets = {
-        grafana-admin-password = {
-          file = ../../secrets/grafana_admin_password.age;
-          owner = "grafana";
-          mode = "0400";
-          path = "/run/agenix/grafana-admin-password";
-        };
-        grafana-secret-key = {
-          file = ../../secrets/grafana_secret_key.age;
-          owner = "grafana";
-          mode = "0400";
-          path = "/run/agenix/grafana-secret-key";
-        };
-        usu-password-hash = {
-          file = ../../secrets/usu_password_hash.age;
-          owner = "root";
-          mode = "0400";
-          path = "/run/agenix/usu-password-hash";
-        };
-        dusk-wg-private-key = {
-          file = ../../secrets/dusk_wg_private_key.age;
-          owner = "root";
-          mode = "0400";
-          path = "/run/agenix/dusk-wg-private-key";
-        };
-        forgejo-mailer-password = {
-          file = ../../secrets/forgejo_mailer_password.age;
-          owner = "forgejo";
-          mode = "0400";
-          path = "/run/agenix/forgejo-mailer-password";
-        };
-        forgejo-runner-token = {
-          file = ../../secrets/forgejo_runner_token.age;
-          owner = "root";
-          group = "forgejo-runner-secret";
-          mode = "0440";
-          path = "/run/agenix/forgejo-runner-token";
-        };
-        radicle-seed-key = {
-          file = ../../secrets/radicle_seed_key.age;
-          owner = "radicle";
-          mode = "0400";
-          path = "/run/agenix/radicle-seed-key";
-        };
-        restic-external-password = {
-          file = ../../secrets/restic_external_password.age;
-          owner = "root";
-          mode = "0400";
-          path = "/run/agenix/restic-external-password";
-        };
-        restic-shade-password = {
-          file = ../../secrets/restic_shade_password.age;
-          owner = "root";
-          mode = "0400";
-          path = "/run/agenix/restic-shade-password";
-        };
-        vaultwarden-env = {
-          file = ../../secrets/vaultwarden_env.age;
-          owner = "vaultwarden";
-          mode = "0400";
-          path = "/run/agenix/vaultwarden-env";
-        };
-        website-env = {
-          file = ../../secrets/website_env.age;
-          owner = "martonaronvarga";
-          mode = "0400";
-          path = "/run/agenix/website-env";
-        };
-      };
-    };
   };
 
   # Persistence for server
@@ -122,18 +99,12 @@
         "/var/lib/vaultwarden"
         "/var/lib/forgejo"
         {
-          directory = "/var/lib/gitea-runner";
-          user = "gitea-runner";
-          group = "gitea-runner";
+          directory = config.local.rootlessCi.home;
+          inherit (config.local.rootlessCi) user;
+          group = config.local.rootlessCi.user;
           mode = "0700";
         }
         "/var/lib/containers"
-        {
-          directory = "/var/lib/radicle";
-          user = "radicle";
-          group = "radicle";
-          mode = "0750";
-        }
         {
           directory = "/var/lib/continuwuity";
           user = "continuwuity";
@@ -155,6 +126,12 @@
           mode = "0700";
         }
       ]
+      ++ lib.optional inventory.radicle.enable {
+        directory = "/var/lib/radicle";
+        user = "radicle";
+        group = "radicle";
+        mode = "0750";
+      }
       ++ lib.optionals inventory.matrixLab.enable [
         "/var/lib/matrix-synapse"
         "/var/lib/mautrix-slack"
@@ -209,7 +186,7 @@
     serviceConfig.ExecCondition = "${pkgs.coreutils}/bin/false";
   };
 
-  services.openssh.settings.AllowUsers = lib.mkForce (["usu" "nix-builder"] ++ lib.optional inventory.backups.dedicatedShadeSftp "shade-backup");
+  services.openssh.settings.AllowUsers = ["nix-builder"];
 
   programs.starship = {
     enable = true;
@@ -238,12 +215,6 @@
         symbol = "nix ";
       };
     };
-  };
-
-  networking.firewall = {
-    enable = true;
-    allowedTCPPorts = [];
-    allowedUDPPorts = [5353];
   };
 
   services.avahi = {

@@ -22,11 +22,6 @@
     # Curves must exist before animations reference them.
     importantPrefixes = ["env" "config" "curve"];
 
-    plugins = with inputs.hyprland-plugins.packages.${pkgs.stdenv.hostPlatform.system}; [
-      # hyprbars
-      # hyprexpo
-    ];
-
     systemd = {
       enable = false;
       variables = ["--all"];

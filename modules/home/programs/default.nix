@@ -4,7 +4,7 @@ _: {
     ./browsers/firefox.nix
     ./wayland
     ./office
-    ./email/aerc.nix
+    ./email
     ./media
     ./gtk.nix
   ];

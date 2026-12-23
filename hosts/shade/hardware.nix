@@ -105,19 +105,6 @@ in {
         ];
 
         services = {
-          "btrfs-rollback" = {
-            description = "Rollback root filesystem to pristine state";
-            before = ["sysroot.mount"];
-            after = ["cryptsetup.target"];
-            wantedBy = ["initrd.target"];
-            serviceConfig = {
-              Type = "oneshot";
-              StandardOutput = "journal+console";
-              StandardError = "journal+console";
-            };
-            script = builtins.readFile ../../modules/nixos/scripts/rollback-root.sh;
-          };
-
           "btrfs-home-rollback" = {
             description = "Rollback home filesystem to pristine state when requested";
             before = ["sysroot-home.mount"];
@@ -128,47 +115,22 @@ in {
               StandardOutput = "journal+console";
               StandardError = "journal+console";
             };
-            script = ''
-              set -euo pipefail
+            script =
+              ''
+                set -euo pipefail
 
-              cmdline="$(</proc/cmdline)"
-              case " $cmdline " in
-                *" shade.rollback_home=1 "*) ;;
-                *)
-                  echo "Skipping /home rollback; add shade.rollback_home=1 to the kernel command line to run it"
-                  exit 0
-                  ;;
-              esac
+                cmdline="$(</proc/cmdline)"
+                case " $cmdline " in
+                  *" shade.rollback_home=1 "*) ;;
+                  *)
+                    echo "Skipping /home rollback; add shade.rollback_home=1 to the kernel command line to run it"
+                    exit 0
+                    ;;
+                esac
 
-              mkdir -p /mnt
-              mount -o subvol=/ /dev/mapper/cryptroot /mnt
-
-              cleanup() {
-                umount /mnt 2>/dev/null || true
-              }
-              trap cleanup EXIT
-
-              if ! btrfs subvolume show /mnt/home-blank >/dev/null 2>&1; then
-                echo "Missing /mnt/home-blank; run shade-home-rollback-prepare first" >&2
-                exit 1
-              fi
-
-              if [[ ! -d /mnt/persist/home/usu ]]; then
-                echo "Missing /mnt/persist/home/usu; refusing to wipe /home" >&2
-                exit 1
-              fi
-
-              if btrfs subvolume show /mnt/home >/dev/null 2>&1; then
-                btrfs subvolume delete --recursive /mnt/home
-              elif [[ -e /mnt/home ]]; then
-                echo "/mnt/home exists but is not a Btrfs subvolume" >&2
-                exit 1
-              fi
-
-              echo "Restoring blank /home subvolume"
-              btrfs subvolume snapshot /mnt/home-blank /mnt/home
-              echo "/home rollback successful"
-            '';
+                volume=home
+              ''
+              + builtins.readFile ../../modules/nixos/scripts/rollback-subvolume.sh;
           };
         };
       };

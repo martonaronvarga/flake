@@ -1,5 +1,6 @@
 {
   inputs,
+  inventory,
   self,
   ...
 }: {
@@ -20,7 +21,7 @@
 
             networks.wireguard = {
               name = "Private WireGuard mesh";
-              cidrv4 = "10.200.200.0/24";
+              cidrv4 = inventory.network.wireguard.subnet;
               icon = "interfaces.wireguard";
               style = {
                 primaryColor = "#e25303";

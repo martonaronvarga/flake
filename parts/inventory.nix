@@ -38,6 +38,7 @@ in {
     gloam = {
       publicIp = "129.159.11.56";
       sshUser = "ubuntu";
+      ports.nodeExporter = 9100;
       wireguard = {
         address = "10.200.200.1";
         cidr = "10.200.200.1/24";

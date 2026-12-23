@@ -1,9 +1,80 @@
-{inputs, ...}: {
+{
+  inputs,
+  lib,
+  hostRegistry,
+  ...
+}: {
   perSystem = {
     pkgs,
     system,
     ...
   }: {
+    packages =
+      {
+        check-fast = pkgs.writeShellApplication {
+          name = "check-fast";
+          runtimeInputs = with pkgs; [
+            alejandra
+            statix
+            deadnix
+            shellcheck
+            python3
+            bash
+            coreutils
+            gnugrep
+            util-linux
+            jq
+            git
+          ];
+          text = ''
+            cd "$(git rev-parse --show-toplevel)"
+            alejandra --check .
+            statix check .
+            deadnix --fail .
+            sync=modules/home/programs/email/scripts/mail-sync.sh
+            mirror=hosts/shade/services/gloam-state-snapshot.sh
+            route=modules/nixos/scripts/wireguard-route-guard.sh
+            shellcheck hosts/dusk/services/backup-freshness.sh "$sync" "$mirror" "$route" tests/route-guard.sh
+            bash tests/route-guard.sh "$route"
+            python3 -B tests/service-scripts.py "$sync" "$mirror"
+            python3 -B tests/shade-cache.py hosts/shade/cache-clean.py
+          '';
+        };
+        check-host = pkgs.writeShellApplication {
+          name = "check-host";
+          runtimeInputs = [pkgs.git pkgs.nix];
+          text = ''
+            cd "$(git rev-parse --show-toplevel)"
+            case "$*" in
+              ${lib.concatStringsSep "|" (lib.attrNames hostRegistry)}) ;;
+              *) echo "Usage: check-host {${lib.concatStringsSep "|" (lib.attrNames hostRegistry)}}" >&2; exit 2 ;;
+            esac
+            nix eval --no-write-lock-file --raw ".#nixosConfigurations.$1.config.system.build.toplevel.drvPath"
+            echo
+          '';
+        };
+        gloam-ops = pkgs.writeShellApplication {
+          name = "gloam-ops";
+          runtimeInputs = [pkgs.git pkgs.python3];
+          text = ''
+            exec python3 -I -B ${../scripts/gloam-ops.py} "$@"
+          '';
+        };
+      }
+      // lib.optionalAttrs (system == "x86_64-linux") {
+        # Run reviewed code on the local Linux VM host. CI containers must
+        # never get access to a privileged runner or the host daemon.
+        check-vms = pkgs.writeShellApplication {
+          name = "check-vms";
+          runtimeInputs = [pkgs.git pkgs.nix];
+          text = ''
+            cd "$(git rev-parse --show-toplevel)"
+            exec nix build --no-link --no-write-lock-file --builders "" --max-jobs 1 \
+              .#checks.x86_64-linux.rollback .#checks.x86_64-linux.rootless-ci
+          '';
+        };
+      };
+
     devShells.default = pkgs.mkShell {
       name = "flake-dev";
       packages = with pkgs; [

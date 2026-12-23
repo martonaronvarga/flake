@@ -41,7 +41,7 @@ in {
         # utility
         (exec "SUPER + B" "firefox" {})
         # terminal
-        (exec "SUPER + Return" "uwsm app -- kitty" {})
+        (exec "SUPER + Return" "kitty" {})
         # logout menu
         (exec "SUPER + Escape" "${toggle "wlogout"} -p layer-shell" {})
         # lock screen

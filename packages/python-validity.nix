@@ -5,7 +5,7 @@
   lib,
   python3Packages,
 }:
-python3Packages.buildPythonApplication rec {
+python3Packages.buildPythonApplication {
   pname = "python-validity";
   version = "0.15-unstable-2026-05-29";
   pyproject = false;
@@ -27,7 +27,7 @@ python3Packages.buildPythonApplication rec {
     python3Packages.wrapPython
   ];
 
-  propagatedBuildInputs = with python3Packages; [
+  dependencies = with python3Packages; [
     cryptography
     dbus-python
     pygobject3
@@ -59,12 +59,22 @@ python3Packages.buildPythonApplication rec {
     runHook postInstall
   '';
 
-  doCheck = false;
+  pythonImportsCheck = ["validitysensor.usb" "validitysensor.sid" "dbus" "gi" "yaml" "cryptography"];
+  installCheckPhase = ''
+    runHook preInstallCheck
+    test -x "$out/lib/python-validity/dbus-service"
+    test -x "$out/bin/validity-sensors-firmware"
+    test -s "$out/share/dbus-1/system.d/io.github.uunicorn.Fprint.conf"
+    test -s "$out/share/python-validity/6_07f_lenovo_mis_qm.xpfwext"
+    runHook postInstallCheck
+  '';
 
   meta = {
     description = "Experimental userspace driver for selected Validity fingerprint sensors";
     homepage = "https://github.com/uunicorn/python-validity";
-    license = lib.licenses.mit;
+    # The driver is MIT licensed. The installed output also includes Lenovo firmware.
+    license = [lib.licenses.mit lib.licenses.unfree];
+    sourceProvenance = [lib.sourceTypes.fromSource lib.sourceTypes.binaryFirmware];
     platforms = lib.platforms.linux;
   };
 }

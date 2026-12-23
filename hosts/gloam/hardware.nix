@@ -6,19 +6,7 @@
       systemd.enable = true;
       supportedFilesystems = ["btrfs"];
       availableKernelModules = ["xhci_pci" "virtio_pci" "virtio_scsi" "sd_mod"];
-      systemd.services."btrfs-rollback" = {
-        description = "Rollback root filesystem to pristine state";
-        before = ["sysroot.mount"];
-        after = ["cryptsetup.target"];
-        requires = ["systemd-cryptsetup@cryptroot.service"];
-        wantedBy = ["initrd.target"];
-        serviceConfig = {
-          Type = "oneshot";
-          StandardOutput = "journal+console";
-          StandardError = "journal+console";
-        };
-        script = builtins.readFile ../../modules/nixos/scripts/rollback-root.sh;
-      };
+      systemd.services.btrfs-rollback.requires = ["systemd-cryptsetup@cryptroot.service"];
     };
 
     loader = {

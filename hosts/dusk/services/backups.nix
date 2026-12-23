@@ -6,7 +6,9 @@
   ...
 }: let
   dedicated = inventory.backups.dedicatedShadeSftp;
-  repository = "/persist/backups/restic/shade";
+  repository = config.local.backups.removable.shadeRepository;
+  metrics = "/var/lib/prometheus-node-exporter-textfiles";
+  password = "repository-password:${config.age.secrets.restic-shade-password.path}";
 in {
   environment.systemPackages = with pkgs; [restic];
 
@@ -20,6 +22,7 @@ in {
     ];
   };
 
+  services.openssh.settings.AllowUsers = lib.optional dedicated "shade-backup";
   services.openssh.extraConfig = lib.mkIf dedicated ''
     Match User shade-backup
       ChrootDirectory /persist/backups/restic
@@ -32,8 +35,8 @@ in {
   systemd = {
     services.restic-backups-shade-local-maintenance = lib.mkIf dedicated {
       description = "Check and prune the Shade backup repository locally";
-      after = ["agenix.service" "systemd-tmpfiles-resetup.service"];
-      requires = ["agenix.service"];
+      after = ["systemd-tmpfiles-setup.service"];
+      unitConfig.RequiresMountsFor = repository;
       path = [pkgs.restic];
       environment = {
         RESTIC_REPOSITORY = repository;
@@ -43,7 +46,7 @@ in {
         Type = "oneshot";
         User = "shade-backup";
         CacheDirectory = "restic-shade-maintenance";
-        LoadCredential = "repository-password:${config.age.secrets.restic-shade-password.path}";
+        LoadCredential = password;
         ProtectSystem = "strict";
         ReadWritePaths = [repository];
         PrivateTmp = true;
@@ -54,6 +57,42 @@ in {
         restic forget --prune --keep-daily 7 --keep-weekly 4 --keep-monthly 6 --retry-lock=1h
         restic check --read-data-subset=1G --retry-lock=1h
       '';
+    };
+
+    # Read the receiving repository even when the laptop is offline. Local
+    # archives and the Vaultwarden stamp are published only after success.
+    services.backup-freshness = {
+      description = "Publish backup completion times for node-exporter";
+      unitConfig.RequiresMountsFor = [repository metrics];
+      path = with pkgs; [coreutils findutils jq restic];
+      serviceConfig = {
+        Type = "oneshot";
+        LoadCredential = password;
+        ProtectSystem = "strict";
+        ReadWritePaths = [metrics];
+        PrivateTmp = true;
+        PrivateNetwork = true;
+        ProtectHome = true;
+        NoNewPrivileges = true;
+        CapabilityBoundingSet = ["CAP_DAC_READ_SEARCH"];
+        TimeoutStartSec = "5min";
+        Nice = 15;
+        IOSchedulingClass = "idle";
+      };
+      script = ''
+        export RESTIC_PASSWORD_FILE="$CREDENTIALS_DIRECTORY/repository-password"
+        export RESTIC_REPOSITORY=${lib.escapeShellArg repository}
+        exec ${pkgs.bash}/bin/bash ${./backup-freshness.sh} \
+          ${lib.escapeShellArg config.services.forgejo.dump.backupDir} \
+          ${lib.escapeShellArg config.services.vaultwarden.backupDir} ${metrics}
+      '';
+    };
+    timers.backup-freshness = {
+      wantedBy = ["timers.target"];
+      timerConfig = {
+        OnBootSec = "2min";
+        OnUnitInactiveSec = "15min";
+      };
     };
 
     timers.restic-backups-shade-local-maintenance = lib.mkIf dedicated {
@@ -72,7 +111,7 @@ in {
         "d /persist/backups/continuwuity/database 0750 continuwuity continuwuity -"
         "d /persist/backups/continuwuity/weekly 0750 root root -"
         "d /persist/backups/restic/offsite 0750 root root -"
-        "d /var/lib/prometheus-node-exporter-textfiles 0755 root root -"
+        "d ${metrics} 0755 root root -"
       ]
       ++ (
         if dedicated

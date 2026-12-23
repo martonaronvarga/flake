@@ -48,6 +48,14 @@ _: {
         mode = "0700";
       }
       {
+        directory = ".agents";
+        mode = "0700";
+      }
+      {
+        directory = ".local/share/licensed-fonts";
+        mode = "0700";
+      }
+      {
         directory = ".codex";
         mode = "0700";
       }

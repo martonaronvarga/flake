@@ -22,6 +22,14 @@
       }
 
       case "''${1:-status}" in
+        watch)
+          "$0" status
+          nmcli monitor | while IFS= read -r _; do
+            # Coalesce the device, address and route updates for one change.
+            while IFS= read -r -t 0.2 _; do :; done
+            "$0" status
+          done
+          ;;
         status)
           active="$(active_vpns | paste -sd, -)"
           if [[ -n "$active" ]]; then
@@ -46,7 +54,7 @@
           done < <(active_vpns)
           ;;
         *)
-          echo "usage: waybar-vpn {status|select|disconnect}" >&2
+          echo "usage: waybar-vpn {watch|status|select|disconnect}" >&2
           exit 2
           ;;
       esac
@@ -55,32 +63,30 @@
 
   waybarTemperatures = pkgs.writeShellApplication {
     name = "waybar-temperatures";
-    runtimeInputs = [
-      pkgs.coreutils
-      pkgs.gawk
-    ];
     text = ''
-      read_sensor() {
-        local wanted="$1" input="$2" directory name
+      # Handle disappearing radios and changing hwmon indices without spawning
+      # a shell and awk for each sensor on every update.
+      while true; do
+        declare -A readings=()
         for directory in /sys/class/hwmon/hwmon*; do
-          [[ -r "$directory/name" ]] || continue
-          name="$(<"$directory/name")"
-          if [[ "$name" == "$wanted" && -r "$directory/$input" ]]; then
-            awk '{ printf "%.0f", $1 / 1000 }' "$directory/$input"
-            return 0
-          fi
+          read -r name < "$directory/name" || continue
+          case "$name" in
+            nvme) label=NVMe ;;
+            iwlwifi*) label=WiFi ;;
+            *) continue ;;
+          esac
+          read -r value < "$directory/temp1_input" || continue
+          [[ $value =~ ^-?[0-9]+$ ]] || continue
+          readings[$label]=$(( (value + 500) / 1000 ))
         done
-        return 1
-      }
-
-      cpu="$(read_sensor coretemp temp1_input || true)"
-      nvme="$(read_sensor nvme temp1_input || true)"
-      wifi="$(read_sensor iwlwifi_1 temp1_input || read_sensor iwlwifi temp1_input || true)"
-      output=""
-      [[ -n "$cpu" ]] && output="CPU <span color='#849696'>''${cpu}°C</span>"
-      [[ -n "$nvme" ]] && output="''${output:+$output · }NVMe <span color='#849696'>''${nvme}°C</span>"
-      [[ -n "$wifi" ]] && output="''${output:+$output · }WiFi <span color='#849696'>''${wifi}°C</span>"
-      printf '%s\n' "''${output:-temperature unavailable}"
+        output=""
+        for label in NVMe WiFi; do
+          [[ -v readings[$label] ]] || continue
+          output+="''${output:+ · }$label <span color='#849696'>''${readings[$label]}°C</span>"
+        done
+        printf '%s\n' "$output"
+        ${pkgs.coreutils}/bin/sleep 30
+      done
     '';
   };
 
@@ -104,7 +110,7 @@
       };
       "group/hardware" = {
         orientation = "horizontal";
-        modules = ["cpu" "custom/temperatures"];
+        modules = ["cpu" "temperature" "custom/temperatures"];
         drawer = {
           transition-left-to-right = true;
           transition-duration = 500;
@@ -165,10 +171,11 @@
       "custom/vpn" = {
         format = "VPN <span color='#849696'>{}</span>";
         return-type = "json";
-        exec = "${lib.getExe waybarVpn} status";
+        exec = "${lib.getExe waybarVpn} watch";
+        restart-interval = 10;
+        exec-on-event = false;
         on-click = "${lib.getExe waybarVpn} select";
         on-click-middle = "${lib.getExe waybarVpn} disconnect";
-        interval = 30;
       };
       cpu = {
         interval = 10;
@@ -178,9 +185,15 @@
           critical = 90;
         };
       };
+      temperature = {
+        hwmon-path-abs = "/sys/devices/platform/coretemp.0/hwmon";
+        input-filename = "temp1_input";
+        format = "CPU <span color='#849696'>{temperatureC}°C</span>";
+        interval = 10;
+      };
       "custom/temperatures" = {
         exec = lib.getExe waybarTemperatures;
-        interval = 10;
+        restart-interval = 30;
         format = "{}";
       };
       memory = {
@@ -274,15 +287,8 @@
     };
 
   mkMinimalConfig = compositor: let
-    isNiri = compositor == "niri";
-    workspaces =
-      if isNiri
-      then "niri/workspaces"
-      else "hyprland/workspaces";
-    keyboardCommand =
-      if isNiri
-      then ''niri msg keyboard-layouts | sed -n 's/^ *\* //p' | cut -c1-2 | tr 'a-z' 'A-Z' 2>/dev/null || echo "--"''
-      else ''hyprctl devices -j | jq -r '.keyboards[] | .active_keymap' | tail -n2 | head -n1 | cut -c1-2 | tr 'a-z' 'A-Z' 2>/dev/null || echo "--"'';
+    workspaces = "${compositor}/workspaces";
+    language = "${compositor}/language";
   in
     json.generate "waybar-${compositor}-minimal.json" {
       layer = "top";
@@ -294,8 +300,8 @@
       margin-bottom = 0;
       spacing = 12;
       modules-left = ["cpu" "memory" workspaces];
-      modules-center = ["custom/media"];
-      modules-right = ["tray" "custom/keyboard" "network" "backlight" "battery" "pulseaudio" "clock" "custom/quit"];
+      modules-center = ["mpris"];
+      modules-right = ["tray" language "network" "backlight" "battery" "pulseaudio" "clock" "custom/quit"];
 
       ${workspaces} = {
         format = "{icon}";
@@ -312,7 +318,7 @@
             focused = " ";
             default = " ";
           }
-          // lib.optionalAttrs isNiri {active = " ";};
+          // lib.optionalAttrs (compositor == "niri") {active = " ";};
       };
       tray = {
         spacing = 6;
@@ -366,16 +372,11 @@
         tooltip-format-wifi = "{signalStrength}%";
         max-length = 25;
       };
-      "custom/media" = {
-        format = "{}";
-        interval = 1;
-        exec = "playerctl metadata --format '{{artist}} - {{title}}' 2>/dev/null || echo ''";
+      mpris = {
+        format = "{artist} - {title}";
+        max-length = 80;
       };
-      "custom/keyboard" = {
-        format = "  {}";
-        interval = 5;
-        exec = keyboardCommand;
-      };
+      ${language}.format = "  {shortDescription}";
       pulseaudio = {
         format = "{icon} {volume}";
         format-bluetooth = " {volume}";
@@ -455,12 +456,12 @@
       /*background-color: #000000; */
     }
 
-    #custom-keyboard {
+    #language {
       /*background-color: #000000; */
       color: #ffffff;
     }
 
-    #custom-media {
+    #mpris {
       min-width: 100px;
       /*background-color: #66cc99;*/
       color: #2a5c45;

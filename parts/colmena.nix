@@ -8,10 +8,15 @@
 }: let
   deployableHosts = lib.filterAttrs (_: host: host ? deployment) hostRegistry;
 
-  mkNode = name: host: {
-    imports = host.resolvedModules;
+  mkNode = name: host: let
+    systemConfig = self.nixosConfigurations.${name}.config;
+  in {
+    imports = host.modules;
 
     networking.hostName = lib.mkDefault name;
+    # Colmena uses eval-config directly, bypassing nixosSystem's flake metadata.
+    nixpkgs.flake.source = systemConfig.nixpkgs.flake.source;
+    system.nixos = {inherit (systemConfig.system.nixos) revision versionSuffix;};
     deployment =
       host.deployment
       // {

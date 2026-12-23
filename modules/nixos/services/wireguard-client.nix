@@ -10,18 +10,18 @@ in {
     enable = lib.mkEnableOption "a WireGuard client tunnel";
 
     interface = lib.mkOption {
-      type = lib.types.str;
+      type = lib.types.nonEmptyStr;
       default = "wg0";
       description = "WireGuard interface name.";
     };
 
     addresses = lib.mkOption {
-      type = lib.types.nonEmptyListOf lib.types.str;
+      type = lib.types.nonEmptyListOf lib.types.nonEmptyStr;
       description = "Local WireGuard interface addresses in CIDR notation.";
     };
 
     privateKeyFile = lib.mkOption {
-      type = lib.types.path;
+      type = lib.types.externalPath;
       description = "Runtime path of the local WireGuard private key.";
     };
 
@@ -32,7 +32,7 @@ in {
     };
 
     mtu = lib.mkOption {
-      type = lib.types.nullOr lib.types.ints.positive;
+      type = lib.types.nullOr (lib.types.ints.between 1 65535);
       default = null;
       description = "Maximum IP packet size on the tunnel. Null lets wg-quick select it.";
     };
@@ -41,22 +41,22 @@ in {
       type = lib.types.nonEmptyListOf (lib.types.submodule {
         options = {
           publicKey = lib.mkOption {
-            type = lib.types.str;
+            type = lib.types.nonEmptyStr;
             description = "Remote peer public key.";
           };
 
           endpoint = lib.mkOption {
-            type = lib.types.str;
+            type = lib.types.nonEmptyStr;
             description = "Remote peer endpoint in host:port form.";
           };
 
           allowedIPs = lib.mkOption {
-            type = lib.types.nonEmptyListOf lib.types.str;
+            type = lib.types.nonEmptyListOf lib.types.nonEmptyStr;
             description = "Allowed IP ranges routed through this peer.";
           };
 
           persistentKeepalive = lib.mkOption {
-            type = lib.types.nullOr lib.types.int;
+            type = lib.types.nullOr (lib.types.ints.between 0 65535);
             default = null;
             description = "Optional persistent keepalive interval in seconds.";
           };
@@ -73,13 +73,13 @@ in {
       };
 
       onBootSec = lib.mkOption {
-        type = lib.types.str;
+        type = lib.types.nonEmptyStr;
         default = "2m";
         description = "Initial route guard timer delay.";
       };
 
       onUnitActiveSec = lib.mkOption {
-        type = lib.types.str;
+        type = lib.types.nonEmptyStr;
         default = "5m";
         description = "Route guard repeat interval.";
       };
@@ -134,25 +134,30 @@ in {
         '';
       });
 
+    environment.etc."NetworkManager/dispatcher.d/70-wireguard-route-guard" = lib.mkIf (config.networking.networkmanager.enable && cfg.routeGuard.targets != []) {
+      source = pkgs.writeShellScript "wireguard-network-change" ''
+        case "$2" in
+          up|vpn-up|vpn-down|dhcp4-change|connectivity-change)
+            ${pkgs.systemd}/bin/systemctl --no-block start wireguard-route-guard.service
+            ;;
+        esac
+      '';
+    };
+
     systemd.services.wireguard-route-guard = lib.mkIf (cfg.routeGuard.targets != []) {
-      description = "Ensure selected hosts remain routed through WireGuard";
+      description = "Check WireGuard routes after network changes";
       after = ["wg-quick-${cfg.interface}.service" "network-online.target"];
       wants = ["network-online.target"];
-      path = with pkgs; [
-        iproute2
-        systemd
-      ];
-      serviceConfig.Type = "oneshot";
+      path = with pkgs; [iproute2 systemd coreutils wireguard-tools gnugrep];
+      serviceConfig = {
+        Type = "oneshot";
+        RuntimeDirectory = "wireguard-route-guard";
+        RuntimeDirectoryPreserve = "yes";
+      };
       script = ''
         set -euo pipefail
-
-        for target in ${lib.escapeShellArgs cfg.routeGuard.targets}; do
-          route="$(ip route get "$target" || true)"
-          case "$route" in
-            *" dev ${cfg.interface} "*) ;;
-            *) systemctl restart wg-quick-${cfg.interface}.service; exit 0 ;;
-          esac
-        done
+        exec ${pkgs.bash}/bin/bash ${../scripts/wireguard-route-guard.sh} \
+          ${lib.escapeShellArgs ([cfg.interface] ++ cfg.routeGuard.targets)}
       '';
     };
 

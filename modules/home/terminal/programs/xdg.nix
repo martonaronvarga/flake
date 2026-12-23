@@ -50,7 +50,6 @@
 in {
   xdg = {
     enable = true;
-    cacheHome = "${config.home.homeDirectory}/.cache";
 
     mimeApps = {
       enable = true;

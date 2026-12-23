@@ -1,5 +1,8 @@
 {
   config,
+  inventory,
+  lib,
+  osConfig,
   pkgs,
   ...
 }: let
@@ -18,11 +21,7 @@
 
   repoPublish = pkgs.writeShellApplication {
     name = "repo-publish";
-    runtimeInputs = with pkgs; [
-      coreutils
-      git
-      radicle-node
-    ];
+    runtimeInputs = [pkgs.coreutils pkgs.git] ++ lib.optional inventory.radicle.enable pkgs.radicle-node;
     text = ''
       repository="''${1:-.}"
       root=$(git -C "$repository" rev-parse --show-toplevel)
@@ -56,44 +55,47 @@
       fi
       echo "repo-publish: Forgejo verified at $head"
 
-      if rid=$(rad inspect --rid "$root" 2>/dev/null); then
-        if test -z "''${SSH_AUTH_SOCK:-}"; then
-          SSH_AUTH_SOCK="''${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/gcr/ssh"
-          export SSH_AUTH_SOCK
+      ${lib.optionalString inventory.radicle.enable ''
+        if rid=$(rad inspect --rid "$root" 2>/dev/null); then
+          if test -z "''${SSH_AUTH_SOCK:-}"; then
+            SSH_AUTH_SOCK="''${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/gcr/ssh"
+            export SSH_AUTH_SOCK
+          fi
+          if test ! -S "$SSH_AUTH_SOCK"; then
+            echo "repo-publish: SSH agent socket is unavailable: $SSH_AUTH_SOCK" >&2
+            exit 1
+          fi
+          if test -r ${lib.escapeShellArg osConfig.age.secrets.radicle-user-passphrase.path}; then
+            RAD_PASSPHRASE="$(< ${lib.escapeShellArg osConfig.age.secrets.radicle-user-passphrase.path})" \
+              rad auth
+          fi
+          echo "repo-publish: pushing $branch to $rid"
+          git -C "$root" push rad "HEAD:refs/heads/$branch"
+          radicle_home=$(rad self --home)
+          node_id=$(rad node status --only nid)
+          radicle_head=$(
+            git \
+              --git-dir="$radicle_home/storage/''${rid#rad:}" \
+              rev-parse "refs/namespaces/$node_id/refs/heads/$branch"
+          )
+          if test "$radicle_head" != "$head"; then
+            echo "repo-publish: Radicle verification failed ($radicle_head != $head)" >&2
+            exit 1
+          fi
+          echo "repo-publish: syncing $rid with the dusk seed"
+          (
+            cd "$root"
+            rad sync \
+              --seed z6MknCPa2uX2xtrRHHj5e9joMAmAnukNznzTgqSLLbJ1uHtv \
+              --replicas 1 \
+              --timeout 30s
+            rad sync status
+          )
+        else
+          echo "repo-publish: no Radicle identity; skipping Radicle"
         fi
-        if test ! -S "$SSH_AUTH_SOCK"; then
-          echo "repo-publish: SSH agent socket is unavailable: $SSH_AUTH_SOCK" >&2
-          exit 1
-        fi
-        if test -r /run/agenix/radicle-user-passphrase; then
-          RAD_PASSPHRASE="$(< /run/agenix/radicle-user-passphrase)" \
-            rad auth
-        fi
-        echo "repo-publish: pushing $branch to $rid"
-        git -C "$root" push rad "HEAD:refs/heads/$branch"
-        radicle_home=$(rad self --home)
-        node_id=$(rad node status --only nid)
-        radicle_head=$(
-          git \
-            --git-dir="$radicle_home/storage/''${rid#rad:}" \
-            rev-parse "refs/namespaces/$node_id/refs/heads/$branch"
-        )
-        if test "$radicle_head" != "$head"; then
-          echo "repo-publish: Radicle verification failed ($radicle_head != $head)" >&2
-          exit 1
-        fi
-        echo "repo-publish: syncing $rid with the dusk seed"
-        (
-          cd "$root"
-          rad sync \
-            --seed z6MknCPa2uX2xtrRHHj5e9joMAmAnukNznzTgqSLLbJ1uHtv \
-            --replicas 1 \
-            --timeout 30s
-          rad sync status
-        )
-      else
-        echo "repo-publish: no Radicle identity; skipping Radicle"
-      fi
+
+      ''}
 
       if git -C "$root" remote get-url github >/dev/null 2>&1; then
         # GitHub branches may be updated by collaborators and CI.  A Forgejo

@@ -17,19 +17,6 @@
       supportedFilesystems = ["btrfs"];
       availableKernelModules = ["xhci_pci" "ahci" "nvme" "usb_storage" "sd_mod"];
       kernelModules = [];
-
-      systemd.services."btrfs-rollback" = {
-        description = "Rollback root filesystem to pristine state";
-        before = ["sysroot.mount"];
-        after = ["cryptsetup.target"];
-        wantedBy = ["initrd.target"];
-        serviceConfig = {
-          Type = "oneshot";
-          StandardOutput = "journal+console";
-          StandardError = "journal+console";
-        };
-        script = builtins.readFile ../../modules/nixos/scripts/rollback-root.sh;
-      };
     };
 
     loader = {

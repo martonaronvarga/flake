@@ -50,6 +50,12 @@ in {
     };
   };
 
+  # The upstream job copies attachments after the SQLite backup. A failed
+  # copy must leave the previous success time intact.
+  systemd.services.backup-vaultwarden.serviceConfig.ExecStartPost = let
+    dir = config.services.vaultwarden.backupDir;
+  in "${pkgs.coreutils}/bin/touch -r ${dir}/db.sqlite3 ${dir}/.last-success";
+
   systemd.services.vaultwarden = {
     after = ["wg-quick-${network.wireguard.interface}.service"];
     requires = ["wg-quick-${network.wireguard.interface}.service"];

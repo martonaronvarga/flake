@@ -6,6 +6,9 @@
   ...
 }: let
   inherit (inventory) domain;
+  inherit (config.local.rootlessCi) uid user home;
+  userManager = "user@${toString uid}.service";
+  runtime = "/run/user/${toString uid}";
   runnerUuid = "65343739-3239-6238-3139-353237616130";
   runnerConfig = pkgs.writeText "forgejo-runner.yaml" (lib.generators.toYAML {} {
     log = {
@@ -91,7 +94,7 @@ in {
     enable = true;
     images = [ciImage];
   };
-  users.groups.forgejo-runner-secret.members = ["forgejo" "gitea-runner"];
+  users.groups.forgejo-runner-secret.members = ["forgejo" user];
 
   systemd.services = {
     forgejo-runner-register = {
@@ -110,27 +113,27 @@ in {
     gitea-runner-dusk = {
       description = "Forgejo Actions Runner";
       wantedBy = ["multi-user.target"];
-      after = ["user@986.service" "forgejo-runner-register.service"];
-      requires = ["user@986.service" "forgejo-runner-register.service"];
-      bindsTo = ["user@986.service"];
+      after = [userManager "forgejo-runner-register.service"];
+      requires = [userManager "forgejo-runner-register.service"];
+      bindsTo = [userManager];
       environment = {
-        HOME = "/var/lib/gitea-runner";
-        DOCKER_HOST = "unix:///run/user/986/podman/podman.sock";
-        XDG_RUNTIME_DIR = "/run/user/986";
-        DBUS_SESSION_BUS_ADDRESS = "unix:path=/run/user/986/bus";
+        HOME = home;
+        DOCKER_HOST = "unix://${runtime}/podman/podman.sock";
+        XDG_RUNTIME_DIR = runtime;
+        DBUS_SESSION_BUS_ADDRESS = "unix:path=${runtime}/bus";
       };
       serviceConfig = {
-        User = "gitea-runner";
-        Group = "gitea-runner";
-        WorkingDirectory = "/var/lib/gitea-runner";
+        User = user;
+        Group = user;
+        WorkingDirectory = home;
         ExecStartPre = "${pkgs.systemd}/bin/systemctl --user restart rootless-ci-images.service";
         NoNewPrivileges = true;
         PrivateTmp = true;
         ProtectHome = "tmpfs";
         # Expose this user's API/bus sockets through the otherwise hidden /run/user.
-        BindPaths = ["/run/user/986"];
+        BindPaths = [runtime];
         ProtectSystem = "strict";
-        ReadWritePaths = ["/var/lib/gitea-runner" "/run/user/986"];
+        ReadWritePaths = [home runtime];
         RestrictSUIDSGID = true;
         LockPersonality = true;
         ExecStart = "${pkgs.forgejo-runner}/bin/forgejo-runner daemon --config ${runnerConfig}";

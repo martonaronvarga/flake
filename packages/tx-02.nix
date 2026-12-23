@@ -13,7 +13,7 @@ stdenvNoCC.mkDerivation {
     hash = "sha256-1CkrOrw5jYt56jk6FTU5qq4TP5dej4NBjVhnSagaKH4=";
     message = ''
       Copy the licensed archive to the Nix store with:
-        nix-store --add-fixed sha256 /persist/home/usu/downloads/berkeley-mono.zip
+        nix-store --add-fixed sha256 /persist/home/usu/.local/share/licensed-fonts/berkeley-mono.zip
     '';
   };
 

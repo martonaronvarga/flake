@@ -1,8 +1,8 @@
-_: {
+{lib, ...}: {
   services.resolved = {
     enable = true;
     settings.Resolve = {
-      DNSOverTLS = "opportunistic";
+      DNSOverTLS = lib.mkDefault "opportunistic";
       DNSSEC = "false";
       FallbackDNS = [
         "9.9.9.9#dns.quad9.net"

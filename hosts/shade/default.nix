@@ -39,74 +39,14 @@
     '';
   };
   setMicBoost = "${pkgs.alsa-utils}/bin/amixer -c PCH cset name='Internal Mic Boost Volume' 0";
-  gloamStateSnapshot = pkgs.writeShellApplication {
-    name = "gloam-state-snapshot";
-    runtimeInputs = with pkgs; [coreutils jq openssh util-linux];
-    text = ''
-      set -euo pipefail
-      destination=/persist/state/opentofu/gloam/capacity-mirror
-      install -d -m 0700 "$destination"
-      exec 9>"$destination/.pull.lock"
-      flock --exclusive --timeout 1200 9
-      staging="$(mktemp -d "$destination/.pull.XXXXXX")"
-      remote=ubuntu@${network.gloam.wireguard.address}
-      ssh_args=(-F /dev/null -i /persist/home/usu/.ssh/id_ed25519)
-      trap 'rm -rf "$staging"' EXIT
-      remote_state="$(ssh "''${ssh_args[@]}" "$remote" \
-        'for candidate in \
-           /var/lib/gloam-a1-retry/terraform.tfstate \
-           /opt/gloam/oci-edge/terraform.tfstate; do
-           if sudo test -f "$candidate"; then
-             printf %s "$candidate"
-             break
-           fi
-         done')"
-      if [ -z "$remote_state" ]; then
-        echo "No OpenTofu state is present on Ubuntu Gloam; preserving the existing mirror."
-        exit 0
-      fi
-      # shellcheck disable=SC2029
-      ssh "''${ssh_args[@]}" "$remote" "sudo flock --exclusive --timeout 1200 /var/lib/gloam-a1-retry/operation.lock cat '$remote_state'" \
-        > "$staging/terraform.tfstate"
-      jq -se 'length == 1 and (.[0] | type == "object"
-        and (.lineage | type == "string" and length > 0)
-        and (.serial | type == "number" and . >= 0 and . == floor)
-        and (.resources | type == "array"))' "$staging/terraform.tfstate" >/dev/null
-      previous="$destination/current/terraform.tfstate"
-      if [ ! -e "$previous" ]; then
-        previous="$destination/current.old/terraform.tfstate"
-      fi
-      if [ -f "$previous" ] && ! jq -e --slurpfile previous "$previous" '
-        ($previous | length == 1) and
-        (.lineage == $previous[0].lineage) and
-        ($previous[0].serial | type == "number") and
-        (.serial >= $previous[0].serial)
-      ' "$staging/terraform.tfstate" >/dev/null; then
-        echo "Refusing to replace the Gloam mirror with an older state or a different lineage" >&2
-        exit 1
-      fi
-      (cd "$staging" && sha256sum terraform.tfstate > SHA256SUMS)
-      jq -r '"serial=\(.serial) lineage=\(.lineage)"' \
-        "$staging/terraform.tfstate" > "$staging/metadata"
-      chmod 0600 "$staging"/*
-      if [ ! -d "$destination/current" ] && [ -d "$destination/current.old" ]; then
-        mv "$destination/current.old" "$destination/current"
-      fi
-      rm -rf "$destination/current.old"
-      [ ! -d "$destination/current" ] ||
-        mv "$destination/current" "$destination/current.old"
-      mv "$staging" "$destination/current"
-      trap - EXIT
-      rm -rf "$destination/current.old"
-    '';
-  };
   nixBuildRemote = pkgs.writeShellApplication {
     name = "nix-build-remote";
     runtimeInputs = [pkgs.nix];
     text = ''
       set -euo pipefail
       if [ "$#" -eq 0 ]; then
-        set -- .
+        echo "Usage: nix-build-remote [options] INSTALLABLE (e.g. .#shade)" >&2
+        exit 2
       fi
       exec nix build --max-jobs 0 "$@"
     '';
@@ -118,7 +58,10 @@ in {
     ./cache.nix
     ./fingerprint.nix
     ./services/monitoring.nix
+    ./services/backups.nix
   ];
+
+  home-manager.users.usu.imports = [../../modules/home];
 
   users.mutableUsers = false;
   users.users.usu = {
@@ -126,6 +69,61 @@ in {
     hashedPasswordFile = config.age.secrets.usu-password-hash.path;
     shell = pkgs.zsh;
     extraGroups = ["wheel" "networkmanager" "video" "audio" "input" "tty"];
+  };
+
+  age = {
+    identityPaths = ["/persist/home/usu/.ssh/id_ed25519"];
+    secrets = {
+      usu = {
+        file = ../../secrets/usu.age;
+        owner = "usu";
+        mode = "600";
+      };
+      usu-password-hash = {
+        file = ../../secrets/usu_password_hash.age;
+        owner = "root";
+      };
+      aerc-client-id = {
+        file = ../../secrets/aerc_client_id.age;
+        owner = "usu";
+      };
+      aerc-client-secret = {
+        file = ../../secrets/aerc_client_secret.age;
+        owner = "usu";
+      };
+      ttk-mail-password = {
+        file = ../../secrets/ttk_mail_password.age;
+        owner = "usu";
+      };
+      oci-config = {
+        file = ../../secrets/oci_config.age;
+        owner = "usu";
+      };
+      oci-private-key = {
+        file = ../../secrets/oci_private_key.age;
+        owner = "usu";
+      };
+      restic-shade-password = {
+        file = ../../secrets/restic_shade_password.age;
+        owner = "usu";
+      };
+      shade-dusk-restic-key = lib.mkIf inventory.backups.dedicatedShadeSftp {
+        file = ../../secrets/shade_dusk_restic_key.age;
+        owner = "usu";
+      };
+      shade-wg-private-key = {
+        file = ../../secrets/shade_wg_private_key.age;
+        owner = "root";
+      };
+      shade-dusk-builder-key = {
+        file = ../../secrets/shade_dusk_builder_key.age;
+        owner = "root";
+      };
+      radicle-user-passphrase = lib.mkIf inventory.radicle.enable {
+        file = ../../secrets/radicle_user_passphrase.age;
+        owner = "usu";
+      };
+    };
   };
 
   local = {
@@ -144,74 +142,9 @@ in {
       ];
     };
 
-    agenix = {
-      identityPaths = ["/persist/home/usu/.ssh/id_ed25519"];
-      secrets = {
-        usu = {
-          file = ../../secrets/usu.age;
-          owner = "usu";
-          mode = "600";
-        };
-        usu-password-hash.file = ../../secrets/usu_password_hash.age;
-        aerc-client-id = {
-          file = ../../secrets/aerc_client_id.age;
-          owner = "usu";
-          path = "/run/agenix/aerc-client-id";
-        };
-        aerc-client-secret = {
-          file = ../../secrets/aerc_client_secret.age;
-          owner = "usu";
-          path = "/run/agenix/aerc-client-secret";
-        };
-        ttk-mail-password = {
-          file = ../../secrets/ttk_mail_password.age;
-          owner = "usu";
-          mode = "0400";
-          path = "/run/agenix/ttk-mail-password";
-        };
-        oci-config = {
-          file = ../../secrets/oci_config.age;
-          owner = "usu";
-          mode = "0400";
-          path = "/run/agenix/oci-config";
-        };
-        oci-private-key = {
-          file = ../../secrets/oci_private_key.age;
-          owner = "usu";
-          mode = "0400";
-          path = "/run/agenix/oci-private-key";
-        };
-        restic-shade-password = {
-          file = ../../secrets/restic_shade_password.age;
-          owner = "usu";
-          mode = "0400";
-          path = "/run/agenix/restic-shade-password";
-        };
-        shade-dusk-restic-key = lib.mkIf inventory.backups.dedicatedShadeSftp {
-          file = ../../secrets/shade_dusk_restic_key.age;
-          owner = "usu";
-          mode = "0400";
-          path = "/run/agenix/shade-dusk-restic-key";
-        };
-        shade-wg-private-key = {
-          file = ../../secrets/shade_wg_private_key.age;
-          owner = "root";
-          mode = "0400";
-          path = "/run/agenix/shade-wg-private-key";
-        };
-        shade-dusk-builder-key = {
-          file = ../../secrets/shade_dusk_builder_key.age;
-          owner = "root";
-          mode = "0400";
-          path = "/run/agenix/shade-dusk-builder-key";
-        };
-        radicle-user-passphrase = {
-          file = ../../secrets/radicle_user_passphrase.age;
-          owner = "usu";
-          mode = "0400";
-          path = "/run/agenix/radicle-user-passphrase";
-        };
-      };
+    networking.wireguardClient = {
+      mtu = 1360;
+      routeGuard.targets = [network.dusk.wireguard.address];
     };
 
     networking.privacyDns = {
@@ -237,9 +170,7 @@ in {
   boot.kernel.sysctl."vm.swappiness" = 10;
 
   networking = {
-    firewall.interfaces.${network.wireguard.interface}.allowedTCPPorts = [
-      network.shade.ports.radicleNode
-    ];
+    firewall.interfaces.${network.wireguard.interface}.allowedTCPPorts = lib.optional inventory.radicle.enable network.shade.ports.radicleNode;
 
     networkmanager = {
       plugins = [pkgs.networkmanager-openconnect];
@@ -326,6 +257,7 @@ in {
 
   environment.persistence."/persist" = {
     directories = [
+      "/var/lib/systemd/timers"
       "/var/lib/bluetooth"
       "/var/lib/colord"
       "/etc/NetworkManager/system-connections"
@@ -337,7 +269,7 @@ in {
 
   documentation.dev.enable = true;
 
-  environment.systemPackages = [gloamStateSnapshot nixBuildRemote];
+  environment.systemPackages = [nixBuildRemote];
 
   powerManagement.resumeCommands = setMicBoost;
 
@@ -351,23 +283,7 @@ in {
       overrideStrategy = "asDropin";
       serviceConfig.ExecStartPre = lib.getExe lockBeforeSleep;
     })
-    // lib.mapAttrs' (name: _:
-      lib.nameValuePair "restic-backups-${name}" {
-        wants = ["shade-backup-drain.service"] ++ lib.optional (name == "shade-to-dusk") "gloam-capacity-state-snapshot.service";
-        after = ["shade-backup-drain.service"];
-      }) (lib.filterAttrs (_: job: job.enable) config.local.backups.resticSftp.jobs)
     // {
-      # Snapshot deletion continues in the kernel after btrbk exits on resume.
-      shade-backup-drain = {
-        description = "Wait for pending Btrfs snapshot deletions before Restic";
-        after = ["btrbk-snapshot.service"];
-        serviceConfig = {
-          Type = "oneshot";
-          ExecStart = "-${pkgs.coreutils}/bin/timeout 15m ${pkgs.btrfs-progs}/bin/btrfs subvolume sync /persist";
-          TimeoutStartSec = "16min";
-        };
-      };
-
       # Limit internal mic boost to prevent hardware clipping distortion on ALC285
       internal-mic-boost = {
         description = "Set internal microphone boost to prevent clipping";
@@ -377,17 +293,6 @@ in {
           Type = "oneshot";
           RemainAfterExit = true;
           ExecStart = setMicBoost;
-        };
-      };
-
-      gloam-capacity-state-snapshot = {
-        description = "Pull a consistent gloam capacity-state mirror";
-        before = ["restic-backups-shade-to-dusk.service"];
-        serviceConfig = {
-          Type = "oneshot";
-          User = "usu";
-          ExecStart = "${gloamStateSnapshot}/bin/gloam-state-snapshot";
-          TimeoutStartSec = "25min";
         };
       };
     };

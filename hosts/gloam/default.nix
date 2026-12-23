@@ -7,7 +7,7 @@
 }: let
   inherit (inventory) domain matrixLab network radicle rfcs;
   wgInterface = network.wireguard.interface;
-  shadeDuskPorts = [22] ++ (with network.dusk.ports; [website rfcs vaultwarden forgejo forgejoSsh grafana matrix matrixLab radicleNode radicleHttpd radicleExplorer]);
+  policy = import ../../lib/gloamFirewall.nix inventory;
   shadeSshKey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIN3xygPFeJRmLkyiV0P/vak54Wh7ggq9B6HanmUa137A usu@shade";
 in {
   imports = [
@@ -15,15 +15,12 @@ in {
     ./disko.nix
   ];
 
-  networking.hostName = "gloam";
   local.flakePath = "/persist/etc/nixos";
-  local.agenix = {
+  age = {
     identityPaths = ["/persist/etc/agenix/gloam-age-key.txt"];
     secrets.gloam-wg-private-key = {
       file = ../../secrets/gloam_wg_private_key.age;
       owner = "root";
-      mode = "0400";
-      path = "/run/agenix/gloam-wg-private-key";
     };
   };
 
@@ -32,18 +29,14 @@ in {
     nftables.enable = true;
     firewall = {
       enable = true;
-      allowedTCPPorts = [80 443 network.dusk.ports.radicleNode];
+      allowedTCPPorts = policy.publicTcp;
       allowedUDPPorts = [network.gloam.wireguard.port];
       interfaces.${wgInterface}.allowedTCPPorts = [22];
       filterForward = true;
       extraInputRules = ''
-        iifname "${wgInterface}" ip saddr ${network.dusk.wireguard.address} tcp dport 9100 accept
+        iifname "${wgInterface}" ip saddr ${network.dusk.wireguard.address} tcp dport ${toString network.gloam.ports.nodeExporter} accept
       '';
-      extraForwardRules = ''
-        iifname "${wgInterface}" oifname "${wgInterface}" ip saddr ${network.shade.wireguard.address} ip daddr ${network.dusk.wireguard.address} tcp dport { ${lib.concatMapStringsSep ", " toString shadeDuskPorts} } accept
-        iifname "${wgInterface}" oifname "${wgInterface}" ip saddr ${network.dusk.wireguard.address} ip daddr ${network.shade.wireguard.address} tcp dport { ${toString network.shade.ports.nodeExporter}, ${toString network.shade.ports.radicleNode} } accept
-        iifname "${wgInterface}" oifname "${wgInterface}" ip saddr ${network.wireguard.subnet} ip daddr ${network.wireguard.subnet} ip protocol icmp accept
-      '';
+      extraForwardRules = lib.concatStringsSep "\n" policy.forwardRules;
     };
 
     wg-quick.interfaces.${network.wireguard.interface} = {
@@ -284,13 +277,7 @@ in {
 
   security.sudo.wheelNeedsPassword = false;
 
-  services.openssh = {
-    openFirewall = false;
-    settings = {
-      AllowUsers = ["usu"];
-      PermitRootLogin = "no";
-    };
-  };
+  services.openssh.openFirewall = false;
 
   i18n = {
     defaultLocale = "en_US.UTF-8";

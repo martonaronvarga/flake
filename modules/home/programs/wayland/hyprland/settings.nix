@@ -150,7 +150,8 @@ in {
         no_donation_nag = true;
       };
 
-      debug.disable_logs = false;
+      # Window-title events can fill the user runtime tmpfs during a long session.
+      debug.disable_logs = true;
     };
 
     curve = {

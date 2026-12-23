@@ -26,7 +26,6 @@
       inputs.nixpkgs.follows = "nixpkgs";
     };
 
-    utils.url = "github:zimbatm/flake-utils";
     nixos-hardware.url = "github:nixos/nixos-hardware";
 
     lanzaboote.url = "github:nix-community/lanzaboote";
@@ -63,11 +62,6 @@
       inputs.nixpkgs.follows = "hyprland/nixpkgs";
     };
 
-    hyprland-plugins = {
-      url = "github:hyprwm/hyprland-plugins";
-      inputs.hyprland.follows = "hyprland";
-    };
-
     hyprlock = {
       url = "github:hyprwm/hyprlock/v0.9.8";
       inputs = {
@@ -89,15 +83,6 @@
       };
     };
 
-    hyprcursor = {
-      url = "github:hyprwm/hyprcursor";
-      inputs = {
-        hyprlang.follows = "hyprland/hyprlang";
-        nixpkgs.follows = "hyprland/nixpkgs";
-        systems.follows = "hyprland/systems";
-      };
-    };
-
     niri = {
       url = "github:niri-wm/niri?ref=v26.04";
       inputs.nixpkgs.follows = "hyprland/nixpkgs";
@@ -105,7 +90,11 @@
   };
 
   outputs = inputs @ {flake-parts, ...}:
-    flake-parts.lib.mkFlake {inherit inputs;} ({withSystem, ...}: let
+    flake-parts.lib.mkFlake {inherit inputs;} ({
+      inventory,
+      withSystem,
+      ...
+    }: let
       lib = import ./lib {
         inherit (inputs.nixpkgs) lib;
         inherit inputs withSystem;
@@ -135,6 +124,7 @@
           root = ./.;
           fileset = fileset.unions [
             ./flake.nix
+            ./hive.nix
             ./hosts
             ./lib
             ./modules
@@ -156,7 +146,9 @@
           overlays = [inputs.nix-topology.overlays.default];
           config = {
             allowUnfree = true;
-            permittedInsecurePackages = ["radicle-node-1.10.3"];
+            # The pinned 1.10.3 is used by the public seed and CLI. Keep
+            # this exception version-specific. Do not host private data on it.
+            permittedInsecurePackages = nixpkgsLib.optional inventory.radicle.enable "radicle-node-1.10.3";
           };
         };
 
@@ -165,6 +157,19 @@
         packages.tx-02 = pkgs.callPackage ./packages/tx-02.nix {};
 
         checks = nixpkgsLib.optionalAttrs (system == "x86_64-linux") {
+          python-validity = pkgs.callPackage ./packages/python-validity.nix {};
+          service-scripts =
+            pkgs.runCommand "service-scripts" {
+              nativeBuildInputs = with pkgs; [bash jq util-linux shellcheck python3];
+            } ''
+              shellcheck ${./hosts/dusk/services/backup-freshness.sh} ${./hosts/shade/services/gloam-state-snapshot.sh} ${./modules/home/programs/email/scripts/mail-sync.sh} ${./modules/nixos/scripts/wireguard-route-guard.sh} ${./tests/route-guard.sh}
+              python3 -B ${./tests/service-scripts.py} ${./modules/home/programs/email/scripts/mail-sync.sh} ${./hosts/shade/services/gloam-state-snapshot.sh}
+              touch "$out"
+            '';
+          route-guard = pkgs.runCommand "route-guard" {} ''
+            bash ${./tests/route-guard.sh} ${./modules/nixos/scripts/wireguard-route-guard.sh}
+            touch "$out"
+          '';
           shade-cache = import ./tests/shade-cache.nix {
             inherit pkgs;
             inherit (inputs) self;
